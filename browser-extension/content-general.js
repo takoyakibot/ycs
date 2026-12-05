@@ -138,6 +138,8 @@
   const CHAT_DB_VERSION = 1;
   const CHAT_STORE_NAME = 'chats';
   const CHAT_MAX_AGE_DAYS = 30;
+  // チャットを IndexedDB に保存し終えたときに window へ発火するイベント（detail: { videoId }）
+  const CHATS_SAVED_EVENT = 'ycs:chats-saved';
 
   const DEFAULT_YCS_SERVER_URL = 'https://ycs.alpacasandbag.jp';
 
@@ -813,10 +815,13 @@
       store.put(record);
     }
 
-    return new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
     });
+
+    // ヒートマップなど、保存済みチャットから作るキャッシュを持つ側に再計算させる
+    window.dispatchEvent(new CustomEvent(CHATS_SAVED_EVENT, { detail: { videoId } }));
   }
 
   async function cleanupOldChatData() {
@@ -2529,7 +2534,6 @@
             if (fetched.length > 0) {
               await saveChatsToDB(videoId, fetched);
               chats = fetched;
-              resetChatHeatmap();
             } else {
               chatUnavailable = true;
             }
@@ -2663,8 +2667,22 @@
     } catch (e) {
       console.warn('[YCS] チャットヒートマップ読み込み失敗:', e);
     } finally {
-      chatHeatmapLoading = false;
+      // reset 後に走り出した新しい load の loading フラグを、古い load が下ろさないようにする
+      if (chatHeatmapEpoch === myEpoch) chatHeatmapLoading = false;
     }
+  }
+
+  /**
+   * チャット保存イベント（CHATS_SAVED_EVENT）のハンドラ。
+   * ヒートマップはチャット未取得でも「読み込み済み」になるため、表示中の動画のチャットが
+   * 保存されたら作り直す。これがないと、チャット取得後もパターン変更やリロードまで
+   * 絵文字・拍手のオーバーレイが出ない。
+   */
+  function handleChatsSaved(event) {
+    const videoId = event?.detail?.videoId;
+    if (!videoId || videoId !== getVideoId()) return;
+    resetChatHeatmap();
+    loadChatForHeatmap();
   }
 
   function resetChatHeatmap() {
@@ -4972,6 +4990,7 @@
   async function init() {
     chrome.runtime.onMessage.addListener(handleMessage);
     chrome.storage.onChanged.addListener(handleStorageChange);
+    window.addEventListener(CHATS_SAVED_EVENT, handleChatsSaved);
 
     try {
       await loadEmbeddedUISettings();

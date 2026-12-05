@@ -483,7 +483,6 @@ async function fetchChats(videoId) {
             await saveChatsToDB(videoId, fetched);
             chats = fetched;
             if (!IS_GENERAL_EDITION) sendChatReplayDataToServer(videoId, fetched, state.videoDuration, { force: true });
-            resetChatHeatmap();
           } else {
             chatUnavailable = true;
           }
@@ -617,8 +616,22 @@ export async function loadChatForHeatmap() {
   } catch (e) {
     console.warn('[YCS] チャットヒートマップ読み込み失敗:', e);
   } finally {
-    chatHeatmapLoading = false;
+    // reset 後に走り出した新しい load の loading フラグを、古い load が下ろさないようにする
+    if (chatHeatmapEpoch === myEpoch) chatHeatmapLoading = false;
   }
+}
+
+/**
+ * チャット保存イベント（CHATS_SAVED_EVENT）のハンドラ。
+ * ヒートマップはチャット未取得でも「読み込み済み」になるため、表示中の動画のチャットが
+ * 保存されたら作り直す。これがないと、チャット取得後もパターン変更やリロードまで
+ * 絵文字・拍手のオーバーレイが出ない。
+ */
+export function handleChatsSaved(event) {
+  const videoId = event?.detail?.videoId;
+  if (!videoId || videoId !== getVideoId()) return;
+  resetChatHeatmap();
+  loadChatForHeatmap();
 }
 
 export function resetChatHeatmap() {

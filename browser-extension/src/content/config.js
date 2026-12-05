@@ -71,6 +71,8 @@ export const CHAT_DB_NAME = 'YCSChatDB';
 export const CHAT_DB_VERSION = 1;
 export const CHAT_STORE_NAME = 'chats';
 export const CHAT_MAX_AGE_DAYS = 30;
+// チャットを IndexedDB に保存し終えたときに window へ発火するイベント（detail: { videoId }）
+export const CHATS_SAVED_EVENT = 'ycs:chats-saved';
 
 export const HIGHLIGHT_DB_NAME = 'YCSHighlightDB';
 export const HIGHLIGHT_DB_VERSION = 1;

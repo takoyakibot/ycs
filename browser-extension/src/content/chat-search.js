@@ -1,5 +1,5 @@
 import state from './state.js';
-import { CHAT_DB_NAME, CHAT_DB_VERSION, CHAT_STORE_NAME, CHAT_MAX_AGE_DAYS } from './config.js';
+import { CHAT_DB_NAME, CHAT_DB_VERSION, CHAT_STORE_NAME, CHAT_MAX_AGE_DAYS, CHATS_SAVED_EVENT } from './config.js';
 import { getVideoId, escapeHtml, formatTimestampMsec } from './utils.js';
 import { updateTriggerButtonState } from './ui.js';
 import { hideSubtitlePanel, isSubtitlePanelVisible } from './subtitle-panel.js';
@@ -632,10 +632,13 @@ export async function saveChatsToDB(videoId, chats) {
     store.put(record);
   }
 
-  return new Promise((resolve, reject) => {
+  await new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
+
+  // ヒートマップなど、保存済みチャットから作るキャッシュを持つ側に再計算させる
+  window.dispatchEvent(new CustomEvent(CHATS_SAVED_EVENT, { detail: { videoId } }));
 }
 
 async function searchChats() {
