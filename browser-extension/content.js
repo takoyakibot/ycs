@@ -3885,7 +3885,8 @@
     } catch (e) {
       console.warn('[YCS] チャットヒートマップ読み込み失敗:', e);
     } finally {
-      chatHeatmapLoading = false;
+      // reset 後に走り出した新しい load の loading フラグを、古い load が下ろさないようにする
+      if (chatHeatmapEpoch === myEpoch) chatHeatmapLoading = false;
     }
   }
 

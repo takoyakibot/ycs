@@ -242,6 +242,6 @@ describe('handleChatsSaved', () => {
     await vi.runAllTimersAsync();
 
     expect(loadChatDataForVideo).not.toHaveBeenCalled();
-    expect(state.chatHeatmapLoaded).toBe(true);
+    expect(state.chatHeatmapBuckets).toEqual([]);
   });
 });
