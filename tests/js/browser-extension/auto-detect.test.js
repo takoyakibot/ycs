@@ -49,6 +49,7 @@ const {
   chatsPerMinute,
   minClapsForDensity,
   chatOnlyDetectSongStarts,
+  fuseSegmentsWithChat,
 } = await import('../../../browser-extension/src/content/auto-detect.js');
 const { default: state } = await import('../../../browser-extension/src/content/state.js');
 const { loadChatDataForVideo } = await import('../../../browser-extension/src/content/chat-search.js');
@@ -269,11 +270,16 @@ describe('チャットが少ない配信の自動検出', () => {
     expect(chatsPerMinute(chats, 3600)).toBeCloseTo(2, 5);
     expect(chatsPerMinute([], 3600)).toBe(0);
     expect(chatsPerMinute(chats, 0)).toBe(0);
+    // 動画の範囲外（遅延補正で負になる・動画の長さを超える）は数えない
+    expect(chatsPerMinute([{ timestamp: 1000, message: 'a' }, makeChat(4000, 'a')], 3600)).toBe(0);
   });
 
   it('minClapsForDensity はチャットが少ないほど拍手の必要件数を下げる', () => {
     expect(minClapsForDensity(3.8)).toBe(1);
-    expect(minClapsForDensity(10)).toBe(2);
+    expect(minClapsForDensity(4.99)).toBe(1);
+    expect(minClapsForDensity(5)).toBe(2);
+    expect(minClapsForDensity(14.99)).toBe(2);
+    expect(minClapsForDensity(15)).toBe(3);
     expect(minClapsForDensity(50)).toBe(3);
   });
 
@@ -286,10 +292,10 @@ describe('チャットが少ない配信の自動検出', () => {
   it('チャットが少ない配信でも拍手ごとに曲の開始を推定する', () => {
     const claps = [600, 900, 1200, 1500, 1800, 2100];
     const result = chatOnlyDetectSongStarts(makeSparseStream(claps), 3600);
-    // 拍手の SPLIT_START_OFFSET_SEC(5秒) 後を次の曲の開始とする
-    for (const c of claps) {
-      expect(result.starts).toContain(c + 5);
-    }
+    // 冒頭曲の開始（絵文字区間の開始）と、各拍手の SPLIT_START_OFFSET_SEC(5秒) 後だけになる
+    expect(result.starts).toHaveLength(claps.length + 1);
+    expect(result.starts[0]).toBeLessThan(claps[0]);
+    expect(result.starts.slice(1)).toEqual(claps.map(c => c + 5));
   });
 
   it('チャットが多い配信では1件だけの拍手を曲の切れ目にしない', () => {
@@ -298,5 +304,15 @@ describe('チャットが少ない配信の自動検出', () => {
     chats.push(makeChat(300, '888'));
     expect(minClapsForDensity(chatsPerMinute(chats, 600))).toBe(3);
     expect(detectClapBursts(chats, 600, [], minClapsForDensity(chatsPerMinute(chats, 600)))).toEqual([]);
+    expect(chatOnlyDetectSongStarts(chats, 600).starts).not.toContain(305);
+  });
+
+  it('fuseSegmentsWithChat は allowMerge=false のとき拍手の無い曲間を結合しない', () => {
+    const segments = [{ start: 0, end: 200 }, { start: 230, end: 500 }, { start: 530, end: 800 }];
+    const bursts = [100, 350, 650]; // どれも曲間（200〜230, 500〜530）には無い
+    expect(fuseSegmentsWithChat(segments, bursts, [], 10).mergedCount).toBeGreaterThan(0);
+    const fused = fuseSegmentsWithChat(segments, bursts, [], 10, { allowMerge: false });
+    expect(fused.mergedCount).toBe(0);
+    expect(fused.starts).toEqual(expect.arrayContaining([0, 230, 530]));
   });
 });

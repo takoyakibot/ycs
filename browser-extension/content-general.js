@@ -104,6 +104,7 @@
     CLUSTER_GAP_SEC: 20,
     MIN_CLAPS_PER_BURST: 3,
     // チャットが少ない配信では1回の拍手が1〜2件しか出ないため、分あたりの件数に応じて必要件数を下げる
+    // （#1050 の実測: 60分230件 ≒ 3.5件/分 で、1回の拍手は1〜3件）
     SPARSE_CHAT_PER_MIN: 15,       // これ未満を「チャットが少ない配信」とみなす（拍手2件でかたまり）
     VERY_SPARSE_CHAT_PER_MIN: 5,   // これ未満は拍手1件でかたまりとみなす
     MIN_BURSTS_TO_TRUST: 3,
@@ -2445,7 +2446,8 @@
     if (sparse && chatActive) {
       // チャットが少ないと絵文字比率が安定せず、区間が動画全体につながったり、
       // 拍手後の立ち上がりを見つけられなかったりする。拍手そのものを曲の切れ目として使う。
-      if (emojiSegments.length > 0) starts.push(emojiSegments[0].start);
+      // 冒頭曲の開始: 最初の拍手より前に絵文字区間が始まっていればその位置、無ければ従来どおり 0
+      if (emojiSegments.length > 0 && emojiSegments[0].start < bursts[0]) starts.push(emojiSegments[0].start);
       else if (bursts[0] > cfg.FIRST_SONG_MIN_OFFSET_SEC) starts.push(0);
       for (const burst of bursts) {
         const nextStart = burst + clapCfg.SPLIT_START_OFFSET_SEC;
@@ -2499,7 +2501,12 @@
     return { starts: deduped, method };
   }
 
-  function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec) {
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.allowMerge=true] - 拍手の無い曲間で音量区間を結合するか。
+   *   チャットが少ない配信は拍手の取りこぼしが多く、「拍手が無い＝同じ曲」とは言えないため false にする。
+   */
+  function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec, { allowMerge = true } = {}) {
     const cfg = CHAT_SIGNAL_CONFIG;
     const chatActive = bursts.length >= cfg.MIN_BURSTS_TO_TRUST;
 
@@ -2507,7 +2514,7 @@
     let mergedCount = 0;
     let splitCount = 0;
 
-    if (chatActive) {
+    if (chatActive && allowMerge) {
       const out = [];
       for (const seg of merged) {
         const prev = out[out.length - 1];
@@ -2651,12 +2658,13 @@
         }
 
         const perMin = chatsPerMinute(chats, state.videoDuration);
+        const sparse = isSparseChat(perMin);
         const bursts = detectClapBursts(chats, state.videoDuration, extraPatterns, minClapsForDensity(perMin));
         // チャットが少ないと絵文字の立ち上がり探索が当てにならないため、拍手の直後を分割位置にする（空配列で fuse 側がそう扱う）
-        const chatBuckets = chats.length > 0 && !isSparseChat(perMin)
+        const chatBuckets = chats.length > 0 && !sparse
           ? buildChatBuckets(chats, state.videoDuration, CHAT_ONLY_CONFIG.BUCKET_SEC, extraPatterns)
           : [];
-        const fused = fuseSegmentsWithChat(segments, bursts, chatBuckets, CHAT_ONLY_CONFIG.BUCKET_SEC);
+        const fused = fuseSegmentsWithChat(segments, bursts, chatBuckets, CHAT_ONLY_CONFIG.BUCKET_SEC, { allowMerge: !sparse });
 
         const sourceNote = fused.chatActive
           ? '音量+拍手チャット'
