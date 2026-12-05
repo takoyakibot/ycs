@@ -7,7 +7,8 @@ import { updatePlaylistUI, proceedToNextVideoOrFinish } from './playlist.js';
 import { resetTimestampEditorForVideoChange } from './timestamp-io.js';
 import { isCurrentVideoScanned } from './utils.js';
 import { handleMessage, handleStorageChange } from './handlers.js';
-import { resetChatHeatmap } from './auto-detect.js';
+import { resetChatHeatmap, handleChatsSaved } from './auto-detect.js';
+import { CHATS_SAVED_EVENT } from './config.js';
 
 function initWatchPageUI() {
   findVideoElement();
@@ -136,6 +137,7 @@ function observePageChanges() {
 async function init() {
   chrome.runtime.onMessage.addListener(handleMessage);
   chrome.storage.onChanged.addListener(handleStorageChange);
+  window.addEventListener(CHATS_SAVED_EVENT, handleChatsSaved);
 
   try {
     await loadEmbeddedUISettings();

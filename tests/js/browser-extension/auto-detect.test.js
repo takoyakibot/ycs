@@ -4,7 +4,7 @@
  * auto-detect.js は Chrome 拡張のモジュールに依存しているため、
  * テスト対象の純関数だけをインポートできるよう依存モジュールをモックする。
  */
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 // chrome API のグローバルモック
 globalThis.chrome = {
@@ -45,7 +45,11 @@ const {
   isEmojiOnlyMessage,
   detectClapBursts,
   buildChatBuckets,
+  handleChatsSaved,
 } = await import('../../../browser-extension/src/content/auto-detect.js');
+const { default: state } = await import('../../../browser-extension/src/content/state.js');
+const { loadChatDataForVideo } = await import('../../../browser-extension/src/content/chat-search.js');
+const { drawVolumeGraph } = await import('../../../browser-extension/src/content/volume-graph.js');
 
 describe('isClapMessage', () => {
   it('基本パターン（CLAP_PATTERN）にマッチする', () => {
@@ -197,5 +201,47 @@ describe('buildChatBuckets', () => {
     const buckets = buildChatBuckets(chats, 60, 10, [':_よかった:']);
     expect(buckets[0].clap).toBe(1);
     expect(buckets[0].emojiOnly).toBe(0);
+  });
+});
+
+describe('handleChatsSaved', () => {
+  const videoId = 'abcdefghijk';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    window.history.replaceState(null, '', `/watch?v=${videoId}`);
+    // チャット未取得のままヒートマップが「読み込み済み」になった状態
+    state.videoDuration = 600;
+    state.chatHeatmapLoaded = true;
+    state.chatHeatmapBuckets = [];
+    loadChatDataForVideo.mockReset();
+    drawVolumeGraph.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('表示中の動画のチャットが保存されたらヒートマップを再計算する', async () => {
+    loadChatDataForVideo.mockResolvedValue([
+      { timestamp: 15000, message: '🎵🎵' },
+      { timestamp: 16000, message: '🎶' },
+    ]);
+
+    handleChatsSaved(new CustomEvent('x', { detail: { videoId } }));
+    // チャンネルハンドル取得のリトライ待ちを進める
+    await vi.runAllTimersAsync();
+
+    expect(state.chatHeatmapLoaded).toBe(true);
+    expect(state.chatHeatmapBuckets.some(b => b.emojiOnly > 0)).toBe(true);
+    expect(drawVolumeGraph).toHaveBeenCalled();
+  });
+
+  it('別の動画のチャットが保存された場合は何もしない', async () => {
+    handleChatsSaved(new CustomEvent('x', { detail: { videoId: 'zzzzzzzzzzz' } }));
+    await vi.runAllTimersAsync();
+
+    expect(loadChatDataForVideo).not.toHaveBeenCalled();
+    expect(state.chatHeatmapLoaded).toBe(true);
   });
 });
