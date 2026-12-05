@@ -46,6 +46,9 @@ const {
   detectClapBursts,
   buildChatBuckets,
   handleChatsSaved,
+  chatsPerMinute,
+  minClapsForDensity,
+  chatOnlyDetectSongStarts,
 } = await import('../../../browser-extension/src/content/auto-detect.js');
 const { default: state } = await import('../../../browser-extension/src/content/state.js');
 const { loadChatDataForVideo } = await import('../../../browser-extension/src/content/chat-search.js');
@@ -243,5 +246,57 @@ describe('handleChatsSaved', () => {
 
     expect(loadChatDataForVideo).not.toHaveBeenCalled();
     expect(state.chatHeatmapBuckets).toEqual([]);
+  });
+});
+
+describe('チャットが少ない配信の自動検出', () => {
+  function makeChat(timeSec, message) {
+    return { timestamp: (timeSec + 5) * 1000, message };
+  }
+
+  // 60分の配信。1分あたり約4件で、絵文字が多く、曲の終わりに拍手が1〜2件だけ出る
+  function makeSparseStream(clapTimes) {
+    const chats = [];
+    for (let t = 30; t < 3600; t += 15) {
+      chats.push(makeChat(t, t % 30 === 0 ? ':_menta::_suki::_menta:' : 'いい歌'));
+    }
+    for (const t of clapTimes) chats.push(makeChat(t, ':clapping_hands::clapping_hands:'));
+    return chats;
+  }
+
+  it('chatsPerMinute は動画内のチャット件数を分あたりに換算する', () => {
+    const chats = Array.from({ length: 120 }, (_, i) => makeChat(i * 30, 'a'));
+    expect(chatsPerMinute(chats, 3600)).toBeCloseTo(2, 5);
+    expect(chatsPerMinute([], 3600)).toBe(0);
+    expect(chatsPerMinute(chats, 0)).toBe(0);
+  });
+
+  it('minClapsForDensity はチャットが少ないほど拍手の必要件数を下げる', () => {
+    expect(minClapsForDensity(3.8)).toBe(1);
+    expect(minClapsForDensity(10)).toBe(2);
+    expect(minClapsForDensity(50)).toBe(3);
+  });
+
+  it('detectClapBursts は minClaps を指定すると1件の拍手もかたまりとして扱う', () => {
+    const chats = [makeChat(100, '888'), makeChat(400, '888')];
+    expect(detectClapBursts(chats, 600)).toEqual([]);
+    expect(detectClapBursts(chats, 600, [], 1).map(Math.round)).toEqual([100, 400]);
+  });
+
+  it('チャットが少ない配信でも拍手ごとに曲の開始を推定する', () => {
+    const claps = [600, 900, 1200, 1500, 1800, 2100];
+    const result = chatOnlyDetectSongStarts(makeSparseStream(claps), 3600);
+    // 拍手の SPLIT_START_OFFSET_SEC(5秒) 後を次の曲の開始とする
+    for (const c of claps) {
+      expect(result.starts).toContain(c + 5);
+    }
+  });
+
+  it('チャットが多い配信では1件だけの拍手を曲の切れ目にしない', () => {
+    const chats = [];
+    for (let t = 0; t < 600; t += 1) chats.push(makeChat(t, 'いい歌'));
+    chats.push(makeChat(300, '888'));
+    expect(minClapsForDensity(chatsPerMinute(chats, 600))).toBe(3);
+    expect(detectClapBursts(chats, 600, [], minClapsForDensity(chatsPerMinute(chats, 600)))).toEqual([]);
   });
 });

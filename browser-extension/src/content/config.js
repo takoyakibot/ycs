@@ -36,6 +36,9 @@ export const CHAT_SIGNAL_CONFIG = {
   CHAT_DELAY_SEC: 5,
   CLUSTER_GAP_SEC: 20,
   MIN_CLAPS_PER_BURST: 3,
+  // チャットが少ない配信では1回の拍手が1〜2件しか出ないため、分あたりの件数に応じて必要件数を下げる
+  SPARSE_CHAT_PER_MIN: 15,       // これ未満を「チャットが少ない配信」とみなす（拍手2件でかたまり）
+  VERY_SPARSE_CHAT_PER_MIN: 5,   // これ未満は拍手1件でかたまりとみなす
   MIN_BURSTS_TO_TRUST: 3,
   MERGE_MAX_GAP_SEC: 60,
   SPLIT_MIN_HEAD_SEC: 45,
