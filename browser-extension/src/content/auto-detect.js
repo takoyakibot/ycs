@@ -180,7 +180,36 @@ export function isClapMessage(message, extraPatterns = []) {
   return extraPatterns.length > 0 && extraPatterns.some(p => message.includes(p));
 }
 
-export function detectClapBursts(chats, videoDurationSec, extraPatterns = []) {
+/**
+ * 動画の範囲内にあるチャットの、1分あたりの件数。
+ */
+export function chatsPerMinute(chats, videoDurationSec) {
+  if (!videoDurationSec || videoDurationSec <= 0 || !chats || chats.length === 0) return 0;
+  const delaySec = CHAT_SIGNAL_CONFIG.CHAT_DELAY_SEC;
+  let count = 0;
+  for (const c of chats) {
+    const t = (Number(c.timestamp) || 0) / 1000 - delaySec;
+    if (t >= 0 && t <= videoDurationSec) count++;
+  }
+  return count / (videoDurationSec / 60);
+}
+
+export function isSparseChat(perMin) {
+  return perMin < CHAT_SIGNAL_CONFIG.SPARSE_CHAT_PER_MIN;
+}
+
+/**
+ * 拍手のかたまりとみなすのに必要な件数を、チャットの量から決める。
+ * チャットが多い配信で1件の「888」を切れ目にしないよう、多いときは従来どおり MIN_CLAPS_PER_BURST。
+ */
+export function minClapsForDensity(perMin) {
+  const cfg = CHAT_SIGNAL_CONFIG;
+  if (perMin < cfg.VERY_SPARSE_CHAT_PER_MIN) return 1;
+  if (perMin < cfg.SPARSE_CHAT_PER_MIN) return Math.min(2, cfg.MIN_CLAPS_PER_BURST);
+  return cfg.MIN_CLAPS_PER_BURST;
+}
+
+export function detectClapBursts(chats, videoDurationSec, extraPatterns = [], minClaps = CHAT_SIGNAL_CONFIG.MIN_CLAPS_PER_BURST) {
   const cfg = CHAT_SIGNAL_CONFIG;
   const clapTimes = (chats || [])
     .filter(c => typeof c.message === 'string' && isClapMessage(c.message, extraPatterns))
@@ -196,13 +225,13 @@ export function detectClapBursts(chats, videoDurationSec, extraPatterns = []) {
     if (lastTime !== null && t - lastTime <= cfg.CLUSTER_GAP_SEC) {
       clusterCount++;
     } else {
-      if (clusterCount >= cfg.MIN_CLAPS_PER_BURST) bursts.push(clusterStart);
+      if (clusterCount >= minClaps) bursts.push(clusterStart);
       clusterStart = t;
       clusterCount = 1;
     }
     lastTime = t;
   }
-  if (clusterCount >= cfg.MIN_CLAPS_PER_BURST) bursts.push(clusterStart);
+  if (clusterCount >= minClaps) bursts.push(clusterStart);
   return bursts;
 }
 
@@ -340,7 +369,9 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
 
   const buckets = buildChatBuckets(chats, videoDurationSec, cfg.BUCKET_SEC, extraPatterns);
   const emojiSegments = detectEmojiSingingSegments(buckets, cfg.BUCKET_SEC);
-  const bursts = detectClapBursts(chats, videoDurationSec, extraPatterns);
+  const perMin = chatsPerMinute(chats, videoDurationSec);
+  const sparse = isSparseChat(perMin);
+  const bursts = detectClapBursts(chats, videoDurationSec, extraPatterns, minClapsForDensity(perMin));
   const chatActive = bursts.length >= clapCfg.MIN_BURSTS_TO_TRUST;
 
   if (emojiSegments.length === 0 && bursts.length === 0) {
@@ -352,7 +383,17 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
   const tolerance = cfg.NEAR_SEGMENT_TOLERANCE_SEC;
   const tailGuard = cfg.TAIL_GUARD_SEC;
 
-  if (emojiSegments.length > 0) {
+  if (sparse && chatActive) {
+    // チャットが少ないと絵文字比率が安定せず、区間が動画全体につながったり、
+    // 拍手後の立ち上がりを見つけられなかったりする。拍手そのものを曲の切れ目として使う。
+    // 冒頭曲の開始: 最初の拍手より前に絵文字区間が始まっていればその位置、無ければ従来どおり 0
+    if (emojiSegments.length > 0 && emojiSegments[0].start < bursts[0]) starts.push(emojiSegments[0].start);
+    else if (bursts[0] > cfg.FIRST_SONG_MIN_OFFSET_SEC) starts.push(0);
+    for (const burst of bursts) {
+      const nextStart = burst + clapCfg.SPLIT_START_OFFSET_SEC;
+      if (nextStart < videoDurationSec - tailGuard) starts.push(nextStart);
+    }
+  } else if (emojiSegments.length > 0) {
     for (const seg of emojiSegments) {
       starts.push(seg.start);
     }
@@ -400,7 +441,12 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
   return { starts: deduped, method };
 }
 
-export function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec) {
+/**
+ * @param {object} [options]
+ * @param {boolean} [options.allowMerge=true] - 拍手の無い曲間で音量区間を結合するか。
+ *   チャットが少ない配信は拍手の取りこぼしが多く、「拍手が無い＝同じ曲」とは言えないため false にする。
+ */
+export function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec, { allowMerge = true } = {}) {
   const cfg = CHAT_SIGNAL_CONFIG;
   const chatActive = bursts.length >= cfg.MIN_BURSTS_TO_TRUST;
 
@@ -408,7 +454,7 @@ export function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec) {
   let mergedCount = 0;
   let splitCount = 0;
 
-  if (chatActive) {
+  if (chatActive && allowMerge) {
     const out = [];
     for (const seg of merged) {
       const prev = out[out.length - 1];
@@ -556,9 +602,14 @@ export async function autoDetectSongStarts() {
         return;
       }
 
-      const bursts = detectClapBursts(chats, state.videoDuration, extraPatterns);
-      const chatBuckets = chats.length > 0 ? buildChatBuckets(chats, state.videoDuration, CHAT_ONLY_CONFIG.BUCKET_SEC, extraPatterns) : [];
-      const fused = fuseSegmentsWithChat(segments, bursts, chatBuckets, CHAT_ONLY_CONFIG.BUCKET_SEC);
+      const perMin = chatsPerMinute(chats, state.videoDuration);
+      const sparse = isSparseChat(perMin);
+      const bursts = detectClapBursts(chats, state.videoDuration, extraPatterns, minClapsForDensity(perMin));
+      // チャットが少ないと絵文字の立ち上がり探索が当てにならないため、拍手の直後を分割位置にする（空配列で fuse 側がそう扱う）
+      const chatBuckets = chats.length > 0 && !sparse
+        ? buildChatBuckets(chats, state.videoDuration, CHAT_ONLY_CONFIG.BUCKET_SEC, extraPatterns)
+        : [];
+      const fused = fuseSegmentsWithChat(segments, bursts, chatBuckets, CHAT_ONLY_CONFIG.BUCKET_SEC, { allowMerge: !sparse });
 
       const sourceNote = fused.chatActive
         ? '音量+拍手チャット'
