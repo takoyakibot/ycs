@@ -609,7 +609,7 @@
   }
 
   // page-bridge.js経由でチャットリプレイのcontinuationトークンを取得
-  async function getChatContinuation() {
+  async function getChatContinuation(videoId) {
     await ensurePageBridge();
 
     return new Promise((resolve) => {
@@ -617,11 +617,11 @@
         window.removeEventListener('message', handler);
         console.warn('[YCS] チャットcontinuation取得タイムアウト');
         resolve(null);
-      }, 5000);
+      }, 15000);
 
       function handler(event) {
         if (event.source !== window) return;
-        if (event.data?.type === 'YCS_CHAT_CONTINUATION_RESPONSE') {
+        if (event.data?.type === 'YCS_CHAT_CONTINUATION_RESPONSE' && event.data.videoId === videoId) {
           window.removeEventListener('message', handler);
           clearTimeout(timeout);
           resolve(event.data.continuation || null);
@@ -629,7 +629,7 @@
       }
 
       window.addEventListener('message', handler);
-      window.postMessage({ type: 'YCS_GET_CHAT_CONTINUATION' }, '*');
+      window.postMessage({ type: 'YCS_GET_CHAT_CONTINUATION', videoId }, '*');
     });
   }
 
@@ -2575,7 +2575,7 @@
         try {
           if (getVideoId() !== videoId) return { chats: [], chatUnavailable: true };
           showTsEditorNotice('チャットを取得しています…');
-          const continuation = await getChatContinuation();
+          const continuation = await getChatContinuation(videoId);
           if (continuation) {
             const fetched = await fetchAllChatReplays(continuation, (count) => {
               showTsEditorNotice(`チャットを取得中... (${count}件)`);
