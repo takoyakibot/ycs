@@ -385,41 +385,86 @@
     }
   }
 
+  /**
+   * watch next レスポンス（ytInitialData と同じ形）からチャットリプレイのcontinuationを取り出す
+   */
+  function extractChatContinuation(watchData) {
+    const liveChatRenderer = watchData
+      ?.contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer;
+    if (!liveChatRenderer) return null;
+
+    // reloadContinuationDataから取得
+    let continuation = liveChatRenderer?.continuations?.[0]?.reloadContinuationData?.continuation || null;
+    if (!continuation) {
+      // subMenuItemsから探す（リプレイの場合）
+      const subMenu = liveChatRenderer?.header?.liveChatHeaderRenderer?.viewSelector?.sortFilterSubMenuRenderer?.subMenuItems;
+      for (const item of subMenu || []) {
+        if (item?.continuation?.reloadContinuationData?.continuation) {
+          continuation = item.continuation.reloadContinuationData.continuation;
+          break;
+        }
+      }
+    }
+    // オフセットを先頭にリセット
+    return continuation ? resetChatContinuationOffset(continuation) : null;
+  }
+
+  /**
+   * 指定動画のチャットリプレイcontinuationを取得する。
+   * window.ytInitialData は最初のページ読み込み時にしか設定されず、SPA遷移後も前の動画のまま残る。
+   * そのまま使うと別の動画のチャットを取得してしまうため、対象動画のデータであることを確かめ、
+   * 一致しなければ InnerTube の next API で対象動画のデータを取り直す。
+   */
+  async function getChatContinuationForVideo(videoId) {
+    const initialData = window.ytInitialData;
+    const initialVideoId = initialData?.currentVideoEndpoint?.watchEndpoint?.videoId;
+    if (!videoId || initialVideoId === videoId) {
+      return extractChatContinuation(initialData);
+    }
+
+    const cfg = window.ytcfg;
+    const clientVersion = cfg?.get?.('INNERTUBE_CLIENT_VERSION') || '2.20260325.00.00';
+    const apiKey = cfg?.get?.('INNERTUBE_API_KEY') || '';
+    const url = 'https://www.youtube.com/youtubei/v1/next'
+      + (apiKey ? '?key=' + apiKey + '&prettyPrint=false' : '?prettyPrint=false');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: clientVersion,
+            hl: document.documentElement.lang || 'ja',
+          },
+        },
+        videoId: videoId,
+      }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const responseVideoId = data?.currentVideoEndpoint?.watchEndpoint?.videoId;
+    if (responseVideoId && responseVideoId !== videoId) {
+      throw new Error('next APIが別の動画のデータを返しました: ' + responseVideoId);
+    }
+    return extractChatContinuation(data);
+  }
+
   window.addEventListener('message', function (event) {
     if (event.source !== window) return;
 
     // チャットリプレイのcontinuationトークンを取得
     if (event.data?.type === 'YCS_GET_CHAT_CONTINUATION') {
-      let continuation = null;
-      try {
-        const liveChatRenderer = window.ytInitialData
-          ?.contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer;
-        if (liveChatRenderer) {
-          // reloadContinuationDataから取得
-          const reloadCont = liveChatRenderer?.continuations?.[0]?.reloadContinuationData?.continuation;
-          if (reloadCont) {
-            continuation = reloadCont;
-          } else {
-            // subMenuItemsから探す（リプレイの場合）
-            const subMenu = liveChatRenderer?.header?.liveChatHeaderRenderer?.viewSelector?.sortFilterSubMenuRenderer?.subMenuItems;
-            if (subMenu) {
-              for (const item of subMenu) {
-                if (item?.continuation?.reloadContinuationData?.continuation) {
-                  continuation = item.continuation.reloadContinuationData.continuation;
-                  break;
-                }
-              }
-            }
-          }
-          // オフセットを先頭にリセット
-          if (continuation) {
-            continuation = resetChatContinuationOffset(continuation);
-          }
-        }
-      } catch (e) {
-        console.error('[YCS] チャットcontinuation取得エラー:', e);
-      }
-      window.postMessage({ type: 'YCS_CHAT_CONTINUATION_RESPONSE', continuation }, '*');
+      const videoId = event.data.videoId;
+      getChatContinuationForVideo(videoId)
+        .then(continuation => {
+          window.postMessage({ type: 'YCS_CHAT_CONTINUATION_RESPONSE', videoId, continuation }, '*');
+        })
+        .catch(e => {
+          console.error('[YCS] チャットcontinuation取得エラー:', e);
+          window.postMessage({ type: 'YCS_CHAT_CONTINUATION_RESPONSE', videoId, continuation: null }, '*');
+        });
     }
 
     // 字幕トラック一覧の取得

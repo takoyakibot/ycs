@@ -519,7 +519,7 @@ async function fetchChats(videoId) {
       try {
         if (getVideoId() !== videoId) return { chats: [], chatUnavailable: true };
         showTsEditorNotice('チャットを取得しています…');
-        const continuation = await getChatContinuation();
+        const continuation = await getChatContinuation(videoId);
         if (continuation) {
           const fetched = await fetchAllChatReplays(continuation, (count) => {
             showTsEditorNotice(`チャットを取得中... (${count}件)`);
