@@ -79,6 +79,13 @@ php artisan test tests/Feature/SongControllerTest.php::test_specific_method  # R
 
 **重要**: 新しいJSファイルを追加する際は、必ず `vite.config.js` の `input` 配列にも追加すること。追加しないとビルド時にマニフェストに含まれず、本番環境で500エラーが発生する。
 
+### ブラウザ拡張（一般版）の申請資料は変更のたびに更新する
+
+一般版に効く変更（`browser-extension/src/content/` の共有モジュール、`index-general.js`、`popup.*`、`page-bridge.js`、`manifest.general.json`、`rollup.config.mjs`、`build.sh`）を含むブランチでは、**ユーザーに言われなくても同じPRで** `prepare-extension-release` スキルの「差分更新」手順を実施する（ビルド・点検スクリプト・CHANGELOG / store-listing.md / プライバシーポリシーの更新・ZIP作り直し）。
+
+- バージョンの引き上げとタグ打ちは申請時だけ。それまでの変更は `CHANGELOG.general.md` の未公開欄に溜める
+- 資料の更新が不要と判断した場合も、PR本文にその旨と点検結果を書く
+
 ### Data Flow: タイムスタンプ → 楽曲マスタ
 
 1. **タイムスタンプ取得**
