@@ -4,7 +4,7 @@ import { loadYcsApiSettings, sendSubtitlesToServer, isExtensionContextValid, mis
 import { updateTriggerButtonState } from './ui.js';
 import { hideChatSearchPanel, isChatSearchPanelVisible } from './chat-search.js';
 import { hideHighlightPanel, isHighlightPanelVisible } from './highlight.js';
-import { ensurePageBridge } from './page-bridge-loader.js';
+import { getCaptionTracksFromPage, fetchTimedText } from './page-bridge-loader.js';
 
 let subtitlePanel = null;
 let subtitlePanelVisible = false;
@@ -262,8 +262,6 @@ function createSubtitlePanel() {
   subtitlePanel.querySelector('#stp-search-input').addEventListener('input', filterSubtitleResults);
 }
 
-export { ensurePageBridge, getCaptionTracksFromPage } from './page-bridge-loader.js';
-
 export async function fetchSubtitleTracks(videoId) {
   const statusEl = subtitlePanel?.querySelector('#stp-status');
   const selectEl = subtitlePanel?.querySelector('#stp-lang-select');
@@ -365,8 +363,6 @@ async function fetchSubtitleContent(videoId) {
     if (fetchBtn) fetchBtn.disabled = false;
   }
 }
-
-export { fetchTimedText } from './page-bridge-loader.js';
 
 function filterSubtitleResults() {
   const query = subtitlePanel?.querySelector('#stp-search-input')?.value?.trim().toLowerCase() || '';

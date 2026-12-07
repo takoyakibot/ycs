@@ -544,7 +544,7 @@
     return state.pageBridgeReady;
   }
 
-  async function getCaptionTracksFromPage$1() {
+  async function getCaptionTracksFromPage() {
     await ensurePageBridge();
 
     return new Promise((resolve, reject) => {
@@ -570,7 +570,7 @@
     });
   }
 
-  function fetchTimedText$1(videoId, lang) {
+  function fetchTimedText(videoId, lang) {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.removeEventListener('message', handler);
@@ -674,7 +674,7 @@
   async function getCaptionTracks(videoId) {
     let tracks;
     try {
-      tracks = await getCaptionTracksFromPage$1();
+      tracks = await getCaptionTracksFromPage();
       if (tracks && tracks.length > 0) return { tracks, direct: false };
     } catch (e) {
       if (e.message.includes('動画を取得できません')) throw e;
@@ -689,7 +689,7 @@
       if (!track.baseUrl) throw new Error('字幕トラックのURLを取得できませんでした');
       return fetchTimedTextDirect(track.baseUrl);
     }
-    return fetchTimedText$1(videoId, track.languageCode);
+    return fetchTimedText(videoId, track.languageCode);
   }
 
   const subtitleSentCache = new Set();
