@@ -168,7 +168,7 @@ window.addEventListener('beforeunload', () => {
     clearInterval(state.timeUpdateInterval);
   }
   if (state.volumeData.length > 0 && state.volumeData.some(v => v > 0)) {
-    saveVolumeData();
+    saveVolumeData({ skipCapacityCheck: true });
     console.log('ページ遷移: 音量データを保存');
   }
 });

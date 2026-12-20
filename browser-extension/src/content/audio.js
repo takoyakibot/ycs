@@ -1,6 +1,6 @@
 import state from './state.js';
 import { IS_GENERAL_EDITION } from './edition.js';
-import { SAMPLING_INTERVAL_SEC } from './config.js';
+import { SAMPLING_INTERVAL_SEC, SAVE_INTERVAL } from './config.js';
 import {
   getVideoId, calcGraphResolution, isSavedVolumeDataStale,
   updateProgress, getScanStatus, isAdShowing, updateVideoDuration,
@@ -235,6 +235,13 @@ export async function startDirectScan() {
       updateProgress(progress);
       drawVolumeGraph();
 
+      // スキャン途中でリロード・タブを閉じてもそこまでの結果を残す
+      const now = Date.now();
+      if (now - state.lastSaveTime >= SAVE_INTERVAL && state.volumeData.some(v => v > 0)) {
+        state.lastSaveTime = now;
+        saveVolumeData();
+      }
+
       if (state.videoElement.currentTime >= state.videoDuration - 1) {
         stopDirectScan();
       }
@@ -353,11 +360,18 @@ export async function ensureStorageCapacity() {
   });
 }
 
-export async function saveVolumeData() {
+/**
+ * @param {object} [options]
+ * @param {boolean} [options.skipCapacityCheck] beforeunload 用。容量確認を待つと
+ *   ページが閉じるまでに set へ到達しないため、確認を省いて同期的に set を呼ぶ
+ */
+export async function saveVolumeData({ skipCapacityCheck = false } = {}) {
   const videoId = getVideoId();
   if (!videoId || state.volumeData.length === 0) return;
 
-  await ensureStorageCapacity();
+  if (!skipCapacityCheck) {
+    await ensureStorageCapacity();
+  }
 
   const storageKey = `volumeData_${videoId}`;
   const dataToSave = {
@@ -428,10 +442,10 @@ export function loadVolumeData() {
   chrome.storage.local.get(storageKey, (result) => {
     const saved = result[storageKey];
     if (saved && saved.data && saved.data.length > 0) {
-      // 実動画とdurationが乖離した壊れたデータは復元しない
+      // 実動画とdurationが乖離したデータは復元しない。
+      // 誤判定でデータを失わないよう削除はしない（再スキャンで上書きされる）
       if (isSavedVolumeDataStale(saved)) {
-        console.warn(`保存された音量データのdurationが動画と一致しないため破棄します: ${videoId}`);
-        chrome.storage.local.remove(storageKey);
+        console.warn(`保存された音量データのdurationが動画と一致しないため読み込みません: ${videoId}`);
         return;
       }
 

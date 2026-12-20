@@ -95,6 +95,8 @@ export function goToNextVideo() {
 }
 
 export function isSavedVolumeDataStale(saved) {
+  // 広告再生中の duration は広告の長さなので、正しいデータを壊れていると誤判定する
+  if (isAdShowing()) return false;
   const actual = state.videoElement?.duration;
   if (!saved?.duration || !actual || !isFinite(actual)) return false;
 
@@ -110,14 +112,14 @@ export async function isCurrentVideoScanned() {
   const saved = result[storageKey];
   if (!saved || !saved.data || saved.data.length === 0) return false;
 
-  // durationが実動画と乖離した壊れたデータは破棄して未スキャン扱いにする
+  // durationが実動画と乖離したデータは未スキャン扱いにする。
+  // 誤判定でデータを失わないよう削除はしない（再スキャンで上書きされる）
   if (isSavedVolumeDataStale(saved)) {
-    console.warn('保存された音量データのdurationが動画と一致しないため破棄します', {
+    console.warn('保存された音量データのdurationが動画と一致しないため未スキャン扱いにします', {
       videoId,
       saved: saved.duration,
       actual: state.videoElement?.duration,
     });
-    await chrome.storage.local.remove(storageKey);
     return false;
   }
 
