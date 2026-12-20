@@ -244,6 +244,8 @@
   }
 
   function isSavedVolumeDataStale(saved) {
+    // 広告再生中の duration は広告の長さなので、正しいデータを壊れていると誤判定する
+    if (isAdShowing()) return false;
     const actual = state.videoElement?.duration;
     if (!saved?.duration || !actual || !isFinite(actual)) return false;
 
@@ -259,14 +261,14 @@
     const saved = result[storageKey];
     if (!saved || !saved.data || saved.data.length === 0) return false;
 
-    // durationが実動画と乖離した壊れたデータは破棄して未スキャン扱いにする
+    // durationが実動画と乖離したデータは未スキャン扱いにする。
+    // 誤判定でデータを失わないよう削除はしない（再スキャンで上書きされる）
     if (isSavedVolumeDataStale(saved)) {
-      console.warn('保存された音量データのdurationが動画と一致しないため破棄します', {
+      console.warn('保存された音量データのdurationが動画と一致しないため未スキャン扱いにします', {
         videoId,
         saved: saved.duration,
         actual: state.videoElement?.duration,
       });
-      await chrome.storage.local.remove(storageKey);
       return false;
     }
 
@@ -6679,6 +6681,13 @@
         updateProgress(progress);
         drawVolumeGraph();
 
+        // スキャン途中でリロード・タブを閉じてもそこまでの結果を残す
+        const now = Date.now();
+        if (now - state.lastSaveTime >= SAVE_INTERVAL && state.volumeData.some(v => v > 0)) {
+          state.lastSaveTime = now;
+          saveVolumeData();
+        }
+
         if (state.videoElement.currentTime >= state.videoDuration - 1) {
           stopDirectScan();
         }
@@ -6797,11 +6806,18 @@
     });
   }
 
-  async function saveVolumeData() {
+  /**
+   * @param {object} [options]
+   * @param {boolean} [options.skipCapacityCheck] beforeunload 用。容量確認を待つと
+   *   ページが閉じるまでに set へ到達しないため、確認を省いて同期的に set を呼ぶ
+   */
+  async function saveVolumeData({ skipCapacityCheck = false } = {}) {
     const videoId = getVideoId();
     if (!videoId || state.volumeData.length === 0) return;
 
-    await ensureStorageCapacity();
+    if (!skipCapacityCheck) {
+      await ensureStorageCapacity();
+    }
 
     const storageKey = `volumeData_${videoId}`;
     const dataToSave = {
@@ -6870,10 +6886,10 @@
     chrome.storage.local.get(storageKey, (result) => {
       const saved = result[storageKey];
       if (saved && saved.data && saved.data.length > 0) {
-        // 実動画とdurationが乖離した壊れたデータは復元しない
+        // 実動画とdurationが乖離したデータは復元しない。
+        // 誤判定でデータを失わないよう削除はしない（再スキャンで上書きされる）
         if (isSavedVolumeDataStale(saved)) {
-          console.warn(`保存された音量データのdurationが動画と一致しないため破棄します: ${videoId}`);
-          chrome.storage.local.remove(storageKey);
+          console.warn(`保存された音量データのdurationが動画と一致しないため読み込みません: ${videoId}`);
           return;
         }
 
@@ -8733,7 +8749,7 @@
       clearInterval(state.timeUpdateInterval);
     }
     if (state.volumeData.length > 0 && state.volumeData.some(v => v > 0)) {
-      saveVolumeData();
+      saveVolumeData({ skipCapacityCheck: true });
       console.log('ページ遷移: 音量データを保存');
     }
   });
