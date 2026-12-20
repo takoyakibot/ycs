@@ -17,6 +17,7 @@ argument-hint: "[--version <x.y.z>]"
 | `browser-extension/manifest.general.json` | 名前・バージョン・権限の正 |
 | `browser-extension/store-listing.md` | ストア掲載情報と、デベロッパーダッシュボードの申請フォームに貼る内容（単一用途・権限の理由・データ使用の申告）。ダッシュボードの入力欄と1対1で対応させる |
 | `resources/lang/ja/extensionPrivacyPolicy.md` | `/extension/privacy` で公開されるプライバシーポリシー。ストア登録時にこのURLを入力する |
+| `browser-extension/store-assets/store-icon-128.png` | ダッシュボードにアップロードするストアアイコン（128x128、絵柄は中央96x96・周囲16pxは透明）。`icons/icon.svg` を変えたら作り直す |
 | `browser-extension/CHANGELOG.general.md` | 一般版のバージョンごとの変更点（ユーザー向けの言葉で書く）。無ければ作る |
 
 ## 方針（オーナー判断済み）
