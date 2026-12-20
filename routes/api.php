@@ -25,9 +25,9 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 
 // 公開API（認証不要・IPスロットル）
 Route::post('public/subtitle-matches', [PublicSubtitleApiController::class, 'match'])
-    ->middleware(['throttle:10,1', 'throttle:public-api-daily']);
+    ->middleware('throttle:public-match');
 Route::get('public/song-suggest', [SubtitleApiController::class, 'songSuggest'])
-    ->middleware(['throttle:30,1', 'throttle:public-api-daily']);
+    ->middleware('throttle:public-suggest');
 
 // Chrome拡張用API（Sanctumトークン認証）
 Route::middleware(['auth:sanctum', 'admin'])->group(function () {
@@ -38,7 +38,7 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
         ->middleware('throttle:10,1');
 
     Route::get('extension/subtitle-matches', [SubtitleApiController::class, 'matchByPosition'])
-        ->middleware('throttle:30,1');
+        ->middleware('throttle:song-match');
 
     Route::get('extension/subtitle-targets', [SubtitleApiController::class, 'subtitleTargets'])
         ->middleware('throttle:10,1');
@@ -59,5 +59,5 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
         ->middleware('throttle:30,1');
 
     Route::get('extension/song-suggest', [SubtitleApiController::class, 'songSuggest'])
-        ->middleware('throttle:60,1');
+        ->middleware('throttle:song-suggest');
 });
