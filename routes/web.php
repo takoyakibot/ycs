@@ -129,7 +129,7 @@ Route::middleware(['auth', 'admin'])->group(function () {
     // 字幕フィンガープリントによる楽曲マッチングAPI
     Route::get('api/manage/subtitle-matches/{tsItemId}', [SubtitleApiController::class, 'matchCandidates'])
         ->name('manage.subtitleMatches')
-        ->middleware('throttle:30,1'); // 1分間に30回まで
+        ->middleware('throttle:song-match'); // 1分間に60回まで（RouteServiceProvider）
 
     // 楽曲マスタAPI
     Route::get('api/songs/timestamps', [SongController::class, 'fetchTimestamps'])->name('songs.fetchTimestamps');
