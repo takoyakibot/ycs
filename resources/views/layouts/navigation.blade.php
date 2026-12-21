@@ -18,6 +18,9 @@
                     <x-nav-link :href="route('channels.index')" :active="request()->routeIs('channels.*')">
                         {{ __('チャンネル一覧') }}
                     </x-nav-link>
+                    <x-nav-link :href="route('extension.intro')" :active="request()->routeIs('extension.intro')">
+                        {{ __('ブラウザ拡張') }}
+                    </x-nav-link>
                     @if (Auth::check())
                         <x-nav-link :href="route('manage.index')" :active="request()->routeIs('manage.index')">
                             {{ __('チャンネル管理') }}
@@ -109,6 +112,9 @@
                 <x-responsive-nav-link :href="route('channels.index')" :active="request()->routeIs('channels.*')">
                     {{ __('チャンネル一覧') }}
                 </x-responsive-nav-link>
+                <x-responsive-nav-link :href="route('extension.intro')" :active="request()->routeIs('extension.intro')">
+                    {{ __('ブラウザ拡張') }}
+                </x-responsive-nav-link>
                 <x-responsive-nav-link :href="route('manage.index')" :active="request()->routeIs('manage.index')">
                     {{ __('チャンネル管理') }}
                 </x-responsive-nav-link>
@@ -171,6 +177,9 @@
             <div class="pt-2 pb-3 space-y-1">
                 <x-responsive-nav-link :href="route('channels.index')" :active="request()->routeIs('channels.*')">
                     {{ __('チャンネル一覧') }}
+                </x-responsive-nav-link>
+                <x-responsive-nav-link :href="route('extension.intro')" :active="request()->routeIs('extension.intro')">
+                    {{ __('ブラウザ拡張') }}
                 </x-responsive-nav-link>
             </div>
         @endif
