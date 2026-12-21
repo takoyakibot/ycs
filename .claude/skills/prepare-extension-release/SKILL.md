@@ -145,7 +145,7 @@ unzip -l browser-extension/dist/ycs-extension-general-<version>.zip
 
 プライバシーポリシーを変えた場合、ストアに入力する `/extension/privacy` に反映されるのは本番デプロイ後になる。申請は **PR のマージと本番デプロイの後** に行う。
 
-申請はアカウント操作なのでユーザーが行う。最後に以下を報告する:
+申請はアカウント操作なので、初回と掲載情報を変える回はユーザーがダッシュボードで行う。2回目以降でパッケージの差し替えだけなら、手順8の API 提出を使える（実行はユーザーの明示的なOKを得てから）。最後に以下を報告する:
 
 - 権限を外した場合は、`dist/general/` を読み込んで行う動作確認の手順（何が動けば OK か）
 - ZIP のパス
@@ -154,3 +154,45 @@ unzip -l browser-extension/dist/ycs-extension-general-<version>.zip
 - 審査通過後に打つタグのコマンド: `git tag extension-general-v<version> <マージコミット> && git push origin extension-general-v<version>`
 
 初回公開の場合は、デベロッパー登録（$5、非トレーダー申告）が済んでいるかも確認項目に入れる。
+
+### 8. API での提出（2回目以降）
+
+公開済みの一般版に新しいパッケージを出すときは、Chrome Web Store API v2 でアップロード・審査提出できる。スクリプトは `scripts/cws-publish.mjs`（依存なし。Node 標準の crypto でサービスアカウントの JWT を署名してトークンを取る）。事前に下の「API のセットアップ」が済んでいること。
+
+- **API で変えられるのはパッケージ（ZIP）だけ。** 説明文・スクリーンショット・プライバシーへの取り組み（権限の理由・データ使用の申告）・配布設定は API では変更できない。これらを変える回は、ダッシュボードで編集し、アップロードと提出もダッシュボードで行う
+- **提出は外部への公開操作。** `upload` と `publish` は、PR のマージ（ポリシーを変えた場合は本番デプロイ）の後、**ユーザーに明示的なOKをもらってから**実行する。OK が無いうちは `--dry-run` で送信内容を見せるところまで
+- 状態の確認（`status`）は読み取りだけなので、いつ実行してもよい
+
+```bash
+S=.claude/skills/prepare-extension-release/scripts/cws-publish.mjs
+export CWS_SERVICE_ACCOUNT_KEY=/path/to/outside-repo/cws-service-account.json   # 鍵はリポジトリの外
+
+git fetch --tags                                   # バージョン確認は直近の extension-general-v* タグと比べる
+# 手順4〜6: 版上げ → ビルド → 点検 → ZIP
+node $S upload browser-extension/dist/ycs-extension-general-<version>.zip --dry-run   # 送信内容とバージョン確認を表示
+node $S upload browser-extension/dist/ycs-extension-general-<version>.zip             # ユーザーのOK後
+node $S publish                                    # 審査に提出（通過したらすぐ公開）。ユーザーのOK後
+node $S status                                     # 審査状態（submittedItemRevisionStatus.state）を確認
+```
+
+- `upload` は ZIP ルートの `manifest.json` の `version` が直近の `extension-general-v*` タグより大きくなければ止まる（Store は同じか低いバージョンを拒否する）。アップロードが処理中（`IN_PROGRESS`）なら `fetchStatus` を5秒おきに確認し、`SUCCEEDED` で終わる
+- `publish --staged` は審査通過後すぐには公開せず、`STAGED` で止める。公開はダッシュボードから行う
+- `cancel` は審査中の提出を取り消す（`cancelSubmission`）
+- 拡張機能ID・パブリッシャーIDは既定で一般版の値（`store-listing.md` の「公開情報」）。`--extension-id` / `--publisher-id` または環境変数 `CWS_EXTENSION_ID` / `CWS_PUBLISHER_ID` で上書きできる
+- エラー時は API の応答本文を表示して非0で終わる（アクセストークン・鍵は伏せる）
+- `status` の `state` は `PENDING_REVIEW`（審査中）→ `PUBLISHED` / `STAGED`（通過）/ `REJECTED`（却下）。却下ならダッシュボードで理由を確認する
+- 審査通過後のタグ打ちは従来どおり（手順7の最後のコマンド）
+
+### API のセットアップ（一度だけ・ユーザーが行う）
+
+出典: https://developer.chrome.com/docs/webstore/service-accounts 、 https://developer.chrome.com/docs/webstore/using-api
+
+1. [Google Cloud コンソール](https://console.cloud.google.com/) でプロジェクトを作成する（既存のプロジェクトでもよい）
+2. コンソール上部の検索で「Chrome Web Store API」を探し、**有効にする**
+3. **IAM と管理 > サービス アカウント**（IAM & Admin > Service accounts）でサービスアカウントを作成する。ロール（権限）の付与は不要
+4. 作成したサービスアカウントの **鍵** タブ（Keys）で **鍵を追加 > 新しい鍵を作成 > JSON**（Add key > Create new key > JSON）を選び、鍵ファイルをダウンロードする
+5. [Chrome Web Store デベロッパーダッシュボード](https://chrome.google.com/webstore/devconsole) の **アカウント（Account）** セクションで、サービスアカウントのメールアドレス（`…@<プロジェクトID>.iam.gserviceaccount.com`）を登録する。パブリッシャーに登録できるサービスアカウントは1つだけ
+6. 鍵ファイルをリポジトリの外（例 `~/.config/ycs/cws-service-account.json`、`chmod 600`）に置き、シェルの設定で `CWS_SERVICE_ACCOUNT_KEY` にそのパスを入れる。鍵はリポジトリ・PR・チャットに貼らない
+7. `node .claude/skills/prepare-extension-release/scripts/cws-publish.mjs status` が JSON を返せば完了
+
+鍵ファイルは漏れると拡張の更新を乗っ取られる。不要になったら Cloud コンソールで鍵を削除する。
