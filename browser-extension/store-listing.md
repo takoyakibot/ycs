@@ -3,7 +3,18 @@
 デベロッパーダッシュボードの入力欄の順に並べている。各セクションの本文をそのまま貼り付ける。
 内容は一般版の成果物（`dist/general/`）の実装に合わせること。管理者版にしかない機能（APIトークン設定、サーバー保存、リストスキャン、ハイライト検出、チャット遅延送信、Google AI概要の非表示など）は書かない。
 
-対象バージョン: 0.1.0
+対象バージョン: 0.1.0（2026-12-22 審査通過・公開。タグ `extension-general-v0.1.0`）
+
+## 公開情報
+
+| 項目 | 値 |
+|---|---|
+| 拡張機能ID | `nefjoglljdjfkepngicpkpkebjjnkend` |
+| パブリッシャーID | `cae3a4b5-0a93-47ed-a2bc-058f91afef9d` |
+| ストアのページ | https://chromewebstore.google.com/detail/nefjoglljdjfkepngicpkpkebjjnkend |
+| ダッシュボード | https://chrome.google.com/webstore/devconsole/cae3a4b5-0a93-47ed-a2bc-058f91afef9d/nefjoglljdjfkepngicpkpkebjjnkend/edit |
+
+限定公開のため、ストアのページは検索に出ない。利用者にはこのURLで案内する。
 
 ---
 
