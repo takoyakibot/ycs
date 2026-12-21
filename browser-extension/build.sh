@@ -22,7 +22,7 @@ npx rollup -c
 echo "▶ 管理者版パッケージング → dist/admin/"
 rm -rf dist/admin
 mkdir -p dist/admin
-for f in content.js content-chat-delay.js content-google.js content-ycs.js \
+for f in content.js content-chat-delay.js content-chat-filter.js content-google.js content-ycs.js \
          background.js popup.html popup.js offscreen.html offscreen.js \
          page-bridge.js manifest.json; do
   cp "$f" "dist/admin/$f"

@@ -39,6 +39,10 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 - **AI毒性チェック**（オプション）：Claude APIを使用して送信前にメッセージの毒性を判定
 - リプレイモードでは自動的に無効化
 
+### チャットのランキング通知の非表示
+- YouTubeのチャット欄で「さんはランキングで」を含む項目を非表示にする（ライブ・リプレイ両方）
+- ポップアップのチェックボックスでON/OFF切替（デフォルトON、切替は開いているチャット欄に即時反映）
+
 ### Google検索 AI概要の非表示
 - Google検索結果ページのAI概要（AI Overview / SGE）を非表示にする
 - ポップアップのチェックボックスでON/OFF切替
@@ -133,7 +137,7 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 ### 一般版
 - `manifest.general.json` を使用
 - background（Service Worker）を持たない
-- 管理者向け機能（tabCapture スキャン、チャット遅延送信、Google AI概要非表示、Claude API、YCS APIトークン連携）はビルド時に除去される
+- 管理者向け機能（tabCapture スキャン、チャット遅延送信、チャットのランキング通知非表示、Google AI概要非表示、Claude API、YCS APIトークン連携）はビルド時に除去される
 - Chrome Web Store に限定公開
 
 ### ビルドの仕組み
@@ -163,6 +167,7 @@ browser-extension/
 ├── content.js                 # 管理者版 Content Script（ビルド生成物）
 ├── content-general.js         # 一般版 Content Script（ビルド生成物）
 ├── content-chat-delay.js      # YouTubeチャット遅延送信（管理者版のみ）
+├── content-chat-filter.js     # YouTubeチャットのランキング通知非表示（管理者版のみ）
 ├── content-google.js          # Google検索AI概要非表示（管理者版のみ）
 ├── content-ycs.js             # ycs管理画面連携（管理者版のみ）
 ├── page-bridge.js             # ページコンテキスト字幕データ取得ブリッジ

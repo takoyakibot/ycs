@@ -17,8 +17,9 @@ const STORAGE_KEY_CHANNEL_CLAP_PATTERNS = 'channelClapPatterns';
 // そのため管理者版でしか使わないものは、必ず `if (!IS_GENERAL_EDITION)` の内側か
 // そこからしか参照されない関数・定数に置き、共通部分から参照しないこと。
 // HTML側の管理者向け要素には data-admin-only を付ける（一般版の popup.html 生成時に除かれる）。
-// 管理者版のみ: Google AI概要の非表示・チャット遅延送信・AI毒性チェック・YCS API設定
+// 管理者版のみ: Google AI概要の非表示・チャットのランキング通知の非表示・チャット遅延送信・AI毒性チェック・YCS API設定
 const STORAGE_KEY_HIDE_GOOGLE_AI = 'hideGoogleAI';
+const STORAGE_KEY_HIDE_RANKING_CHAT = 'hideRankingChat';
 const STORAGE_KEY_CHAT_DELAY_ENABLED = 'chatDelayEnabled';
 const STORAGE_KEY_CHAT_DELAY_SECONDS = 'chatDelaySeconds';
 const STORAGE_KEY_TOXICITY_CHECK = 'toxicityCheckEnabled';
@@ -50,6 +51,7 @@ const elements = {
 // 管理者版のみのDOM要素（一般版の popup.html には存在しない）
 const adminElements = IS_GENERAL_EDITION ? null : {
   hideGoogleAI: document.getElementById('hide-google-ai'),
+  hideRankingChat: document.getElementById('hide-ranking-chat'),
   chatDelayEnabled: document.getElementById('chat-delay-enabled'),
   chatDelayOptions: document.getElementById('chat-delay-options'),
   chatDelaySeconds: document.getElementById('chat-delay-seconds'),
@@ -94,6 +96,7 @@ async function init() {
   if (!IS_GENERAL_EDITION) {
     storageKeys.push(
       STORAGE_KEY_HIDE_GOOGLE_AI,
+      STORAGE_KEY_HIDE_RANKING_CHAT,
       STORAGE_KEY_CHAT_DELAY_ENABLED,
       STORAGE_KEY_CHAT_DELAY_SECONDS,
       STORAGE_KEY_TOXICITY_CHECK,
@@ -145,12 +148,14 @@ async function init() {
 async function initAdminSettings(tab, isYouTube, result) {
   const isGoogle = tab?.url?.includes('google.com/search') || tab?.url?.includes('google.co.jp/search');
   const hideGoogleAI = result[STORAGE_KEY_HIDE_GOOGLE_AI] !== false; // デフォルトはtrue
+  const hideRankingChat = result[STORAGE_KEY_HIDE_RANKING_CHAT] !== false; // デフォルトはtrue
   const chatDelayEnabled = result[STORAGE_KEY_CHAT_DELAY_ENABLED] === true; // デフォルトはfalse
   const chatDelaySeconds = result[STORAGE_KEY_CHAT_DELAY_SECONDS] || 10;
   const toxicityCheckEnabled = result[STORAGE_KEY_TOXICITY_CHECK] === true;
   const hasApiKey = !!result[STORAGE_KEY_CLAUDE_API_KEY];
 
   adminElements.hideGoogleAI.checked = hideGoogleAI;
+  adminElements.hideRankingChat.checked = hideRankingChat;
   adminElements.chatDelayEnabled.checked = chatDelayEnabled;
   adminElements.chatDelaySeconds.value = chatDelaySeconds;
   adminElements.chatDelayValue.textContent = chatDelaySeconds + '秒';
@@ -172,6 +177,7 @@ async function initAdminSettings(tab, isYouTube, result) {
   }
 
   adminElements.hideGoogleAI.addEventListener('change', toggleHideGoogleAI);
+  adminElements.hideRankingChat.addEventListener('change', toggleHideRankingChat);
   adminElements.chatDelayEnabled.addEventListener('change', toggleChatDelay);
   adminElements.chatDelaySeconds.addEventListener('input', changeChatDelaySeconds);
   adminElements.toxicityCheckEnabled.addEventListener('change', toggleToxicityCheck);
@@ -215,6 +221,14 @@ async function toggleHideGoogleAI() {
 
   // Google検索ページに通知
   notifyGoogleContentScript(hide);
+}
+
+/**
+ * チャットのランキング通知の非表示を切り替え
+ * （チャット欄の content-chat-filter.js が storage の変更を検知して即座に反映する）
+ */
+async function toggleHideRankingChat() {
+  await chrome.storage.local.set({ [STORAGE_KEY_HIDE_RANKING_CHAT]: adminElements.hideRankingChat.checked });
 }
 
 /**
