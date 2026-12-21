@@ -165,10 +165,10 @@
             <!-- 動画プレビュー -->
             <div id="videoPreviewArea" class="mt-4 bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg hidden">
                 <div class="p-4 text-gray-900 dark:text-gray-100">
-                    <div class="flex items-center justify-between mb-2">
-                        <div class="flex items-center gap-2">
-                            <div class="text-sm text-gray-500 dark:text-gray-400 font-medium">動画プレビュー</div>
-                            <span id="archiveTitle" class="text-sm text-gray-700 dark:text-gray-300 truncate max-w-md"></span>
+                    <div class="flex items-start justify-between gap-2 mb-2">
+                        <div class="flex items-start gap-2 min-w-0 flex-1">
+                            <div class="text-sm text-gray-500 dark:text-gray-400 font-medium shrink-0 whitespace-nowrap">動画プレビュー</div>
+                            <span id="archiveTitle" class="text-sm text-gray-700 dark:text-gray-300 min-w-0 break-words"></span>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
                             <button id="decomposeSkipBack" class="px-2 py-1 text-xs bg-gray-200 dark:bg-gray-600 rounded hover:bg-gray-300 dark:hover:bg-gray-500 transition-colors" title="10秒戻す" aria-label="10秒戻す">
