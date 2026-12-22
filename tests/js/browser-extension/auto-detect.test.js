@@ -316,3 +316,34 @@ describe('チャットが少ない配信の自動検出', () => {
     expect(fused.starts).toEqual(expect.arrayContaining([0, 230, 530]));
   });
 });
+
+describe('配信末尾の拍手の後に曲の開始を置かない', () => {
+  const clap = sec => ({ timestamp: (sec + 5) * 1000, message: '888' });
+  const talk = sec => ({ timestamp: (sec + 5) * 1000, message: 'こんばんは' });
+  const stream = claps => [...claps.map(clap), ...Array.from({ length: 20 }, (_, i) => talk(i * 170 + 40))];
+
+  it('チャットのみ: 残り時間に曲が入らない最後の拍手の後は候補にしない', () => {
+    const { starts } = chatOnlyDetectSongStarts(stream([600, 1200, 1800, 3450]), 3600);
+    expect(starts).toContain(1805);
+    expect(starts.filter(t => t > 3400)).toEqual([]);
+  });
+
+  it('チャットのみ: 最後の拍手の後でも曲が入る残り時間があれば候補に残す', () => {
+    const { starts } = chatOnlyDetectSongStarts(stream([600, 1200, 1800, 3300]), 3600);
+    expect(starts).toContain(3305);
+  });
+
+  it('音量+チャット: 拍手による分割も、拍手後に始まる区間も末尾では候補にしない', () => {
+    const bursts = [600, 1200, 3450];
+    const opts = { videoDurationSec: 3600 };
+    const oneSegment = [{ start: 10, end: 3600 }];
+    expect(fuseSegmentsWithChat(oneSegment, bursts, [], 10, opts).starts).toEqual([10, 605, 1205]);
+    const talkSegment = [{ start: 1300, end: 3440 }, { start: 3470, end: 3590 }];
+    expect(fuseSegmentsWithChat(talkSegment, bursts, [], 10, opts).starts).toEqual([1300]);
+  });
+
+  it('音量+チャット: 前に拍手が無い開始は、短い動画でも消さない', () => {
+    const { starts } = fuseSegmentsWithChat([{ start: 10, end: 200 }], [195], [], 10, { videoDurationSec: 210 });
+    expect(starts).toEqual([10]);
+  });
+});

@@ -46,6 +46,9 @@ export const CHAT_SIGNAL_CONFIG = {
   SPLIT_MIN_TAIL_SEC: 30,
   SPLIT_START_OFFSET_SEC: 5,
   DEDUPE_SEC: 30,
+  // 拍手の後の開始候補は、動画の残りがこれ未満なら曲ではなく締めの雑談とみなす
+  // （正解つき15配信の実測: 最後の曲は最短でも残り276秒で始まり、誤検出の多くは残り75〜240秒）
+  TAIL_GUARD_SEC: 240,
 };
 
 export const CLAP_PATTERN = /8{3,}|８{3,}|👏|:_?washhands:|拍手|ぱちぱち|パチパチ|clap/i;
@@ -66,7 +69,6 @@ export const CHAT_ONLY_CONFIG = {
   MIN_WINDOW_MESSAGES: 2,
   FIRST_SONG_MIN_OFFSET_SEC: 120,
   NEAR_SEGMENT_TOLERANCE_SEC: 30,
-  TAIL_GUARD_SEC: 60,
   REACTION_DELAY_SEC: 10,
   MAX_RISE_SEARCH_SEC: 300,
 };

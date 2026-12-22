@@ -359,6 +359,17 @@ export function findNextEmojiRise(buckets, bucketSec, afterSec) {
   return null;
 }
 
+/**
+ * 配信末尾の拍手の後にある開始候補を除く。
+ * 最後の曲の拍手の後は締めの雑談なので、残り時間に曲が入らない候補は曲の始まりではない。
+ * 前に拍手が無い候補は残す（短い動画の1曲目を消さないため）。
+ */
+export function dropTailStarts(starts, bursts, videoDurationSec) {
+  if (!videoDurationSec || bursts.length === 0) return starts;
+  const tailStart = videoDurationSec - CHAT_SIGNAL_CONFIG.TAIL_GUARD_SEC;
+  return starts.filter(t => t <= tailStart || t <= bursts[0]);
+}
+
 export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns = []) {
   const cfg = CHAT_ONLY_CONFIG;
   const clapCfg = CHAT_SIGNAL_CONFIG;
@@ -381,7 +392,6 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
   const starts = [];
 
   const tolerance = cfg.NEAR_SEGMENT_TOLERANCE_SEC;
-  const tailGuard = cfg.TAIL_GUARD_SEC;
 
   if (sparse && chatActive) {
     // チャットが少ないと絵文字比率が安定せず、区間が動画全体につながったり、
@@ -390,8 +400,7 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
     if (emojiSegments.length > 0 && emojiSegments[0].start < bursts[0]) starts.push(emojiSegments[0].start);
     else if (bursts[0] > cfg.FIRST_SONG_MIN_OFFSET_SEC) starts.push(0);
     for (const burst of bursts) {
-      const nextStart = burst + clapCfg.SPLIT_START_OFFSET_SEC;
-      if (nextStart < videoDurationSec - tailGuard) starts.push(nextStart);
+      starts.push(burst + clapCfg.SPLIT_START_OFFSET_SEC);
     }
   } else if (emojiSegments.length > 0) {
     for (const seg of emojiSegments) {
@@ -404,12 +413,10 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
         if (inSegment) {
           const riseTime = findNextEmojiRise(buckets, cfg.BUCKET_SEC, burst);
           const nextStart = riseTime !== null ? riseTime : burst + clapCfg.SPLIT_START_OFFSET_SEC;
-          if (nextStart < videoDurationSec - tailGuard) {
-            const alreadyCovered = emojiSegments.some(
-              s => nextStart >= s.start - tolerance && nextStart <= s.start + tolerance
-            );
-            if (!alreadyCovered) starts.push(nextStart);
-          }
+          const alreadyCovered = emojiSegments.some(
+            s => nextStart >= s.start - tolerance && nextStart <= s.start + tolerance
+          );
+          if (!alreadyCovered) starts.push(nextStart);
         }
       }
     }
@@ -420,9 +427,7 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
       }
       const riseTime = findNextEmojiRise(buckets, cfg.BUCKET_SEC, bursts[i]);
       const nextStart = riseTime !== null ? riseTime : bursts[i] + clapCfg.SPLIT_START_OFFSET_SEC;
-      if (nextStart < videoDurationSec - tailGuard) {
-        starts.push(nextStart);
-      }
+      starts.push(nextStart);
     }
   }
 
@@ -438,15 +443,16 @@ export function chatOnlyDetectSongStarts(chats, videoDurationSec, extraPatterns 
     ? (chatActive ? 'emoji+clap' : 'emoji')
     : 'clap';
 
-  return { starts: deduped, method };
+  return { starts: dropTailStarts(deduped, bursts, videoDurationSec), method };
 }
 
 /**
  * @param {object} [options]
  * @param {boolean} [options.allowMerge=true] - 拍手の無い曲間で音量区間を結合するか。
  *   チャットが少ない配信は拍手の取りこぼしが多く、「拍手が無い＝同じ曲」とは言えないため false にする。
+ * @param {number} [options.videoDurationSec] - 動画の長さ。配信末尾の候補を除くのに使う。
  */
-export function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec, { allowMerge = true } = {}) {
+export function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec, { allowMerge = true, videoDurationSec } = {}) {
   const cfg = CHAT_SIGNAL_CONFIG;
   const chatActive = bursts.length >= cfg.MIN_BURSTS_TO_TRUST;
 
@@ -498,7 +504,7 @@ export function fuseSegmentsWithChat(segments, bursts, chatBuckets, bucketSec, {
     if (deduped.length === 0 || t - deduped[deduped.length - 1] > cfg.DEDUPE_SEC) deduped.push(t);
   }
 
-  return { starts: deduped, mergedCount, splitCount, chatActive };
+  return { starts: dropTailStarts(deduped, bursts, videoDurationSec), mergedCount, splitCount, chatActive };
 }
 
 async function fetchChats(videoId) {
@@ -609,7 +615,15 @@ export async function autoDetectSongStarts() {
       const chatBuckets = chats.length > 0 && !sparse
         ? buildChatBuckets(chats, state.videoDuration, CHAT_ONLY_CONFIG.BUCKET_SEC, extraPatterns)
         : [];
-      const fused = fuseSegmentsWithChat(segments, bursts, chatBuckets, CHAT_ONLY_CONFIG.BUCKET_SEC, { allowMerge: !sparse });
+      const fused = fuseSegmentsWithChat(segments, bursts, chatBuckets, CHAT_ONLY_CONFIG.BUCKET_SEC, {
+        allowMerge: !sparse,
+        videoDurationSec: state.videoDuration,
+      });
+      if (fused.starts.length === 0) {
+        showTsEditorNotice('楽曲らしい区間が見つかりませんでした', true);
+        drawVolumeGraph();
+        return;
+      }
 
       const sourceNote = fused.chatActive
         ? '音量+拍手チャット'
