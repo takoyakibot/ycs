@@ -1398,3 +1398,21 @@
     padding-top: 10px;
     border-top: 1px solid #ddd;
 }
+/* ========================================
+   Browser Extension Intro Page
+   ======================================== */
+
+.extension-intro {
+    font-family: 'Zen Maru Gothic', 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', sans-serif;
+    line-height: 1.7;
+    letter-spacing: 0.02em;
+    overflow-wrap: break-word;
+    line-break: strict;
+}
+
+.extension-intro h2,
+.extension-intro h3 {
+    line-height: 1.4;
+    letter-spacing: 0;
+    font-feature-settings: "palt" 1;
+}
