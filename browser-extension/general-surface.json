@@ -1,0 +1,65 @@
+{
+  "manifest": {
+    "name": "歌枠タイムスタンプ検出",
+    "description": "歌枠アーカイブの曲目タイムスタンプ作成を支援。音量とチャットの拍手から曲の開始位置を検出し、字幕から曲名候補を表示。動画上のエディタで編集・コピーできます",
+    "permissions": [
+      "storage"
+    ],
+    "optional_permissions": [],
+    "host_permissions": [
+      "https://www.youtube.com/*"
+    ],
+    "content_scripts_matches": [
+      "https://www.youtube.com/*"
+    ],
+    "web_accessible_resources": [
+      "page-bridge.js"
+    ],
+    "background": false
+  },
+  "chrome_apis": [
+    "runtime",
+    "storage",
+    "tabs"
+  ],
+  "network": {
+    "urls": [
+      "https://www.youtube.com/watch",
+      "https://www.youtube.com/youtubei/v1/get_transcript",
+      "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay",
+      "https://www.youtube.com/youtubei/v1/next",
+      "https://www.youtube.com/youtubei/v1/player",
+      "https://ycs.alpacasandbag.jp"
+    ],
+    "server_api_paths": [
+      "/api/public/song-suggest",
+      "/api/public/subtitle-matches"
+    ],
+    "youtube_internal_apis": [
+      "youtubei/v1/get_transcript",
+      "youtubei/v1/live_chat/get_live_chat_replay",
+      "youtubei/v1/next",
+      "youtubei/v1/player"
+    ]
+  },
+  "browser_storage": {
+    "chrome_storage_keys": [
+      "local:channelClapPatterns",
+      "local:graphBaseHeight",
+      "local:graphHeightStep",
+      "local:showEmbeddedUI",
+      "local:tsMarkers_*",
+      "local:tsZeroPad",
+      "local:volumeData_*"
+    ],
+    "indexeddb": [
+      "db:YCSChatDB",
+      "store:chats"
+    ],
+    "web_apis": [
+      "indexedDB",
+      "navigator.clipboard.readText",
+      "navigator.clipboard.writeText"
+    ]
+  }
+}

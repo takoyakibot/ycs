@@ -53,6 +53,22 @@ argument-hint: "[--version <x.y.z>]"
   - 手順4のバージョン引き上げはしない。`CHANGELOG.general.md` には、未公開の変更を溜める見出しに追記する。一度も公開していない間は（`extension-general-v*` タグが無い間は）初回公開の見出しにそのまま足す。公開後は `## 未公開` の見出しを作って溜め、申請時にバージョン番号の見出しへ改める
   - 内部的な修正（利用者から見た振る舞いが変わらないもの）は CHANGELOG に書かなくてよい。ただし点検は毎回通す
   - PR本文に点検結果の要約と、資料をどう直したか（直す必要がなかった場合はその理由）を書く
+  - 仕上げに `browser-extension/scripts/check-general.sh origin/develop` を手元で通す。CI の必須チェック「Extension (general)」と同じもので、これが落ちる PR はマージできない
+
+## CI による強制（check-general.sh）
+
+差分更新の抜けは、PR ごとの CI job「Extension (general)」（`.github/workflows/extension-general.yml`）が止める。develop のブランチ保護で必須チェックにしてある。落ちたときの直し方:
+
+| NG | 直し方 |
+|---|---|
+| ① ビルド済みファイルがソースと一致しない | `browser-extension/build.sh` を実行し、`content.js` / `content-general.js` / `popup-general.*` もコミットする |
+| ② 点検スクリプトで NG | 下の「手順 2」の読み方に従って直す |
+| ③ `general-surface.json` と食い違う | 権限・通信先・保存するもの（chrome.storage のキー、IndexedDB）が変わった合図。store-listing.md のデータ使用の申告・権限の理由と、プライバシーポリシーを見直してから `node browser-extension/scripts/general-surface.mjs --write` で更新する。見直した結果どちらも直す必要がなければ、PR に `extension:no-docs-change` ラベルを付け、理由を PR 本文に書く |
+| ④ CHANGELOG が更新されていない | 一般版のパッケージ（`content-general.js` / `popup-general.*` / `page-bridge.js` / `manifest.general.json` / アイコン）が変わった PR で `CHANGELOG.general.md` が変わっていない。利用者から見て変化がなければ `extension:no-changelog` ラベルを付ける |
+
+`general-surface.json` を資料を見ずに `--write` だけで通すのは、この仕組みの意味をなくすので行わない。ラベルは「見直したうえで不要と判断した」印であり、判断の理由を PR 本文に残す。
+
+ZIP は CI が作る。develop に入るたびに Actions の artifact（`ycs-extension-general-<version>-<sha>`）として置かれ、`extension-general-v*` タグを push すると GitHub Release に添付される（タグと manifest のバージョンが一致しないと失敗する）。
 
 ## 手順
 
@@ -136,6 +152,8 @@ unzip -l browser-extension/dist/ycs-extension-general-<version>.zip
 ```
 
 `manifest.json` が ZIP のルートにあることを確認する（フォルダごと固めると審査に出せない）。ZIP は `dist/` 内なので git には入らない。
+
+申請に使うのは、手元の ZIP ではなく、マージ後に develop の CI が作った artifact の ZIP でもよい（中身は同じビルド）。審査通過後にタグを push すると Release にも添付される。
 
 ### 7. PR と、ユーザーへの引き継ぎ
 
