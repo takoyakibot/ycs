@@ -37,7 +37,7 @@ class PublicApiRateLimitTest extends TestCase
 
     public function test_other_throttled_routes_do_not_consume_subtitle_matches_quota(): void
     {
-        // throttle:N,M 形式のルート（同じIPキーを共有する）を上限まで叩いても影響しない
+        // throttle:N,M 形式のルートを上限まで叩いても影響しない
         for ($i = 0; $i < 10; $i++) {
             $this->getJson('/api/extension/subtitle-targets');
         }
