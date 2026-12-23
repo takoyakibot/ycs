@@ -66,6 +66,8 @@ argument-hint: "[--version <x.y.z>]"
 | ③ `general-surface.json` と食い違う | 権限・通信先・保存するもの（chrome.storage のキー、IndexedDB）が変わった合図。store-listing.md のデータ使用の申告・権限の理由と、プライバシーポリシーを見直してから `node browser-extension/scripts/general-surface.mjs --write` で更新する。見直した結果どちらも直す必要がなければ、PR に `extension:no-docs-change` ラベルを付け、理由を PR 本文に書く |
 | ④ CHANGELOG が更新されていない | 一般版のパッケージ（`content-general.js` / `popup-general.*` / `page-bridge.js` / `manifest.general.json` / アイコン）が変わった PR で `CHANGELOG.general.md` が変わっていない。利用者から見て変化がなければ `extension:no-changelog` ラベルを付ける |
 
+CI が見ているのは「権限・通信先・保存するものの一覧が変わったか」と「資料ファイルに差分があるか」だけで、資料の中身が正しいかは判定できない。一覧が変わらない変更（同じ通信先に送る内容が増えた、など）も拾えない。送るデータや保存するデータの中身が変わる変更では、CI が緑でもプライバシーポリシーを読み直す。
+
 `general-surface.json` を資料を見ずに `--write` だけで通すのは、この仕組みの意味をなくすので行わない。ラベルは「見直したうえで不要と判断した」印であり、判断の理由を PR 本文に残す。
 
 ZIP は CI が作る。develop に入るたびに Actions の artifact（`ycs-extension-general-<version>-<sha>`）として置かれ、`extension-general-v*` タグを push すると GitHub Release に添付される（タグと manifest のバージョンが一致しないと失敗する）。

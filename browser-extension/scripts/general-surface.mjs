@@ -152,7 +152,7 @@ function build() {
     },
     chrome_apis: uniqSorted([...all.matchAll(/\bchrome\.([a-zA-Z]+)\b/g)].map((m) => m[1])),
     network: {
-      urls: uniqSorted([...all.matchAll(/https?:\/\/[a-zA-Z0-9.-]+(?:\/[a-zA-Z0-9_./-]*)?/g)].map((m) => m[0])),
+      urls: uniqSorted([...all.matchAll(/(?:https?|wss?):\/\/[a-zA-Z0-9.-]+(?:\/[a-zA-Z0-9_./-]*)?/g)].map((m) => m[0])),
       server_api_paths: uniqSorted([...all.matchAll(/\/api\/[a-zA-Z0-9/_-]+/g)].map((m) => m[0])),
       youtube_internal_apis: uniqSorted([...all.matchAll(/youtubei\/v1\/[a-zA-Z0-9_/]+|\/api\/timedtext/g)].map((m) => m[0])),
     },

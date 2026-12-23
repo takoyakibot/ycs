@@ -12,13 +12,18 @@ name: Extension (general)
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
   push:
     branches: [develop]
     tags: ['extension-general-v*']
 
 permissions:
   contents: read
+
+# ラベルの付け外しで同じ PR の実行が重なったら古い方を止め、最新のラベルで判定した結果だけを残す
+concurrency:
+  group: extension-general-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -104,6 +109,11 @@ jobs:
         run: |
           ZIP="ycs-extension-general-${VERSION}.zip"
           (cd browser-extension/dist/general && zip -rq "../../../${ZIP}" . -x '.*')
-          # CHANGELOG の該当バージョンの節をリリースノートにする
-          awk -v v="$VERSION" '/^## /{p = index($0, "## " v) == 1; next} p' browser-extension/CHANGELOG.general.md > notes.md
+          # CHANGELOG の該当バージョンの節をリリースノートにする（見出しは「## 0.1.0（初回公開）」の形。0.1.10 などを拾わないよう番号の後ろを確かめる）
+          LC_ALL=C awk -v v="$VERSION" '/^## /{p = ($0 ~ ("^## " v "([^0-9.]|$)")); next} p' \
+            browser-extension/CHANGELOG.general.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.general.md に ${VERSION} の節がない"
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" "$ZIP" --title "歌枠タイムスタンプ検出 ${VERSION}" --notes-file notes.md
