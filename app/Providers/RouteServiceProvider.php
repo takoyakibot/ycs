@@ -31,9 +31,8 @@ class RouteServiceProvider extends ServiceProvider
         });
 
         // 楽曲候補・サジェストのレート制限。
-        // `throttle:N,M` 形式はユーザーID（未ログインならIP）だけをキーにするため、
-        // ルートをまたいで1つのカウンターを共有してしまう（打鍵ごとのサジェストが候補取得の枠を食う）。
         // 名前付きリミッターはキーにリミッター名が入るので、用途ごとに独立した枠になる。
+        // （`throttle:N,M` 形式も ThrottleRequestsPerRoute によりルートごとの枠になっている）
         // 照合1回の処理時間は約0.2秒（指紋約5千件時点）
         RateLimiter::for('public-match', fn (Request $request) => [
             Limit::perMinute(60)->by($request->ip()),
