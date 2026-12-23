@@ -160,7 +160,7 @@ unzip -l browser-extension/dist/ycs-extension-general-<version>.zip
 公開済みの一般版に新しいパッケージを出すときは、Chrome Web Store API v2 でアップロード・審査提出できる。スクリプトは `scripts/cws-publish.mjs`（依存なし。Node 標準の crypto でサービスアカウントの JWT を署名してトークンを取る）。事前に下の「API のセットアップ」が済んでいること。
 
 - **API で変えられるのはパッケージ（ZIP）だけ。** 説明文・スクリーンショット・プライバシーへの取り組み（権限の理由・データ使用の申告）・配布設定は API では変更できない。これらを変える回は、ダッシュボードで編集し、アップロードと提出もダッシュボードで行う
-- **提出は外部への公開操作。** `upload` と `publish` は、PR のマージ（ポリシーを変えた場合は本番デプロイ）の後、**ユーザーに明示的なOKをもらってから**実行する。OK が無いうちは `--dry-run` で送信内容を見せるところまで
+- **提出は外部への公開操作。** `upload` と `publish`（取り消しの `cancel` も）は、PR のマージ（ポリシーを変えた場合は本番デプロイ）の後、**ユーザーに明示的なOKをもらってから**実行する。OK が無いうちは `--dry-run` で送信内容を見せるところまで
 - 状態の確認（`status`）は読み取りだけなので、いつ実行してもよい
 
 ```bash
@@ -177,10 +177,10 @@ node $S status                                     # 審査状態（submittedIte
 
 - `upload` は ZIP ルートの `manifest.json` の `version` が直近の `extension-general-v*` タグより大きくなければ止まる（Store は同じか低いバージョンを拒否する）。アップロードが処理中（`IN_PROGRESS`）なら `fetchStatus` を5秒おきに確認し、`SUCCEEDED` で終わる
 - `publish --staged` は審査通過後すぐには公開せず、`STAGED` で止める。公開はダッシュボードから行う
-- `cancel` は審査中の提出を取り消す（`cancelSubmission`）
+- `cancel` は審査中の提出を取り消す（`cancelSubmission`）。ユーザーのOK後
 - 拡張機能ID・パブリッシャーIDは既定で一般版の値（`store-listing.md` の「公開情報」）。`--extension-id` / `--publisher-id` または環境変数 `CWS_EXTENSION_ID` / `CWS_PUBLISHER_ID` で上書きできる
 - エラー時は API の応答本文を表示して非0で終わる（アクセストークン・鍵は伏せる）
-- `status` の `state` は `PENDING_REVIEW`（審査中）→ `PUBLISHED` / `STAGED`（通過）/ `REJECTED`（却下）。却下ならダッシュボードで理由を確認する
+- `status` の `state` は `PENDING_REVIEW`（審査中）→ `PUBLISHED` / `STAGED`（通過）/ `REJECTED`（却下）。`cancel` で取り消すと `CANCELLED`。却下ならダッシュボードで理由を確認する
 - 審査通過後のタグ打ちは従来どおり（手順7の最後のコマンド）
 
 ### API のセットアップ（一度だけ・ユーザーが行う）

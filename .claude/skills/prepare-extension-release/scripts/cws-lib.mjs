@@ -20,6 +20,38 @@ export const SCOPE = 'https://www.googleapis.com/auth/chromewebstore';
 export const TAG_PREFIX = 'extension-general-v';
 
 /** 各操作の HTTP メソッドと URL（v2） */
+/** 利用者向けのエラー（スタックトレースを出さずにメッセージだけ表示する） */
+export class CliError extends Error {}
+
+/**
+ * コマンドライン引数を解釈する。
+ * 値を取るオプションに値が無い、または次の引数がオプション（`-` 始まり）のときは止める。
+ * 黙って次の引数を値として飲み込むと、`--extension-id --dry-run` で dry-run が無効になり実際に送信してしまう。
+ */
+export function parseCliArgs(argv, env = {}) {
+    const opts = { dryRun: false, staged: false, positionals: [] };
+    const takeValue = (i, name) => {
+        const v = argv[i + 1];
+        if (v === undefined || v === '' || v.startsWith('-')) {
+            throw new CliError(`${name} には値を指定してください`);
+        }
+        return v;
+    };
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '--dry-run') opts.dryRun = true;
+        else if (a === '--staged') opts.staged = true;
+        else if (a === '--extension-id') opts.extensionId = takeValue(i++, a);
+        else if (a === '--publisher-id') opts.publisherId = takeValue(i++, a);
+        else if (a === '-h' || a === '--help') opts.help = true;
+        else if (a.startsWith('-')) throw new CliError(`未知のオプション: ${a}`);
+        else opts.positionals.push(a);
+    }
+    opts.extensionId ||= env.CWS_EXTENSION_ID || DEFAULT_EXTENSION_ID;
+    opts.publisherId ||= env.CWS_PUBLISHER_ID || DEFAULT_PUBLISHER_ID;
+    return opts;
+}
+
 export function buildEndpoint(action, publisherId, extensionId) {
     const name = `publishers/${encodeURIComponent(publisherId)}/items/${encodeURIComponent(extensionId)}`;
     switch (action) {

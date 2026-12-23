@@ -5,6 +5,9 @@
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import {
+    CliError,
+    DEFAULT_EXTENSION_ID,
+    parseCliArgs,
     buildEndpoint,
     buildPublishBody,
     buildServiceAccountJwt,
@@ -215,5 +218,29 @@ describe('redactSecrets', () => {
         expect(out).toContain('invalid_grant');
         expect(redactSecrets(`Bearer ${tokenPrefix}xyz`)).toBe('Bearer [REDACTED TOKEN]');
         expect(redactSecrets('eyJhbGciOi.eyJpc3Mi.c2ln')).toBe('[REDACTED JWT]');
+    });
+});
+
+describe('parseCliArgs', () => {
+    it('サブコマンド・フラグ・ID指定を解釈する', () => {
+        const opts = parseCliArgs(['publish', '--staged', '--dry-run', '--extension-id', 'abc', '--publisher-id', 'pub']);
+        expect(opts).toMatchObject({ positionals: ['publish'], staged: true, dryRun: true, extensionId: 'abc', publisherId: 'pub' });
+    });
+
+    it('ID指定が無ければ環境変数、それも無ければ既定値を使う', () => {
+        expect(parseCliArgs(['status'], { CWS_EXTENSION_ID: 'env-id' }).extensionId).toBe('env-id');
+        expect(parseCliArgs(['status'], {}).extensionId).toBe(DEFAULT_EXTENSION_ID);
+    });
+
+    it('値を取るオプションの直後がオプションなら止める（--dry-run を値として飲み込まない）', () => {
+        expect(() => parseCliArgs(['upload', 'x.zip', '--extension-id', '--dry-run'])).toThrow(CliError);
+    });
+
+    it('値を取るオプションが末尾で値が無ければ止める（既定IDに黙って戻らない）', () => {
+        expect(() => parseCliArgs(['status', '--publisher-id'])).toThrow(CliError);
+    });
+
+    it('未知のオプションは止める', () => {
+        expect(() => parseCliArgs(['status', '--dryrun'])).toThrow(CliError);
     });
 });

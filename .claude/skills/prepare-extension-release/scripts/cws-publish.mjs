@@ -20,8 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-    DEFAULT_EXTENSION_ID,
-    DEFAULT_PUBLISHER_ID,
+    CliError,
     TAG_PREFIX,
     TOKEN_URL,
     buildEndpoint,
@@ -31,14 +30,13 @@ import {
     checkVersionIsNewer,
     isUploadInProgress,
     latestTagVersion,
+    parseCliArgs,
     readManifestFromZip,
     redactSecrets,
 } from './cws-lib.mjs';
 
 const POLL_INTERVAL_MS = 5000;
 const POLL_MAX_TRIES = 60;
-
-class CliError extends Error {}
 
 function usage() {
     console.error(
@@ -48,23 +46,6 @@ function usage() {
             '認証: CWS_SERVICE_ACCOUNT_KEY=<サービスアカウントJSON鍵のパス>',
         ].join('\n'),
     );
-}
-
-function parseArgs(argv) {
-    const opts = { dryRun: false, staged: false, positionals: [] };
-    for (let i = 0; i < argv.length; i++) {
-        const a = argv[i];
-        if (a === '--dry-run') opts.dryRun = true;
-        else if (a === '--staged') opts.staged = true;
-        else if (a === '--extension-id') opts.extensionId = argv[++i];
-        else if (a === '--publisher-id') opts.publisherId = argv[++i];
-        else if (a === '-h' || a === '--help') opts.help = true;
-        else if (a.startsWith('--')) throw new CliError(`未知のオプション: ${a}`);
-        else opts.positionals.push(a);
-    }
-    opts.extensionId ||= process.env.CWS_EXTENSION_ID || DEFAULT_EXTENSION_ID;
-    opts.publisherId ||= process.env.CWS_PUBLISHER_ID || DEFAULT_PUBLISHER_ID;
-    return opts;
 }
 
 function printRequest({ method, url }, extra = {}) {
@@ -208,7 +189,7 @@ async function cmdCancel(opts) {
 }
 
 async function main() {
-    const opts = parseArgs(process.argv.slice(2));
+    const opts = parseCliArgs(process.argv.slice(2), process.env);
     const command = opts.positionals[0];
     if (opts.help || !command) {
         usage();
