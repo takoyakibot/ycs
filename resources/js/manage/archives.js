@@ -20,7 +20,7 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 
     // アーカイブ一覧の取得処理
-    function fetchArchives(url = null) {
+    function fetchArchives(url = null, { scrollToTop = false } = {}) {
         if (!url) url = firstUrl();
 
         axios.get(url)
@@ -120,6 +120,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 html += paginationButtons;
 
                 resultsContainer.innerHTML = DOMPurify.sanitize(html);
+
+                if (scrollToTop) {
+                    // スクロールするのは window ではなくレイアウトの <main>（body は overflow-hidden）
+                    const scrollContainer = resultsContainer.closest('main');
+                    if (scrollContainer) scrollContainer.scrollTop = 0;
+                }
             })
             .catch(function (error) {
                 console.error("Error fetching channels:", error);
@@ -394,8 +400,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 errorProcessing('pagination-url is not existed.');
                 return;
             }
-            // アーカイブ一覧を取得
-            fetchArchives(url);
+            // アーカイブ一覧を取得し、表示後に画面の先頭へ戻す
+            fetchArchives(url, { scrollToTop: true });
         }
 
         // 空振りの場合も含めて、最終的に状態を戻す
