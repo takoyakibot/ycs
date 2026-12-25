@@ -28,6 +28,8 @@ class TimestampDecomposition {
         this.player = null;
         this.playerReady = false;
         this.videoHidden = false;
+        // 処理中（ローディング表示中）の数。確定→次のアイテム取得のように入れ子になるため数で持つ
+        this.loadingCount = 0;
 
         this.init();
     }
@@ -89,6 +91,14 @@ class TimestampDecomposition {
                     return;
                 }
 
+                // 確定処理中は Enter / Esc を受け付けない（二重送信を防ぐ）
+                if (this.isBusy()) {
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                        e.preventDefault();
+                    }
+                    return;
+                }
+
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     this.confirmCleanup();
@@ -124,6 +134,18 @@ class TimestampDecomposition {
         document.addEventListener('keydown', (e) => {
             // フォーカスが入力フィールドの場合はスキップ
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+                return;
+            }
+
+            // 確定などの処理中はショートカットを受け付けない。
+            // 次のアイテムが届くまで currentItem は処理済みの前のアイテムのままなので、
+            // ここで ] などを受け付けると前のアイテムの内容でパネルが開いてしまう。
+            if (this.isBusy()) {
+                // フォーカス中のボタンが Enter で押されて二重送信されるのを防ぐ。
+                // それ以外のキー（Tab や Cmd+R など）はブラウザ本来の動作に任せる。
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                }
                 return;
             }
 
@@ -354,8 +376,10 @@ class TimestampDecomposition {
      */
     async loadNext() {
         try {
-            this.closeCleanup();
             this.showLoading();
+            this.closeCleanup();
+            // 取得が終わるまで（失敗した場合も）処理済みのアイテムに操作できないようにする
+            this.currentItem = null;
             const response = await axios.get('/api/songs/decompose/next');
 
             if (!response.data.item) {
@@ -377,6 +401,7 @@ class TimestampDecomposition {
         } catch (error) {
             console.error('次のアイテムの取得に失敗しました:', error);
             toast.error('データの取得に失敗しました');
+            this.showNoCard('データの取得に失敗しました。ページを再読み込みしてください');
         } finally {
             this.hideLoading();
         }
@@ -735,7 +760,7 @@ class TimestampDecomposition {
      * そのまま確定するか、入力欄で微調整できるようにする。
      */
     openCleanup() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         if (this.selectedTitleIndices.length === 0 && this.selectedArtistIndices.length === 0) {
             toast.warning('先にパーツを選択してください');
@@ -883,6 +908,8 @@ class TimestampDecomposition {
      *        パーツ連結ではなくこの値で確定する（補足除去候補・微調整用）
      */
     async confirm(overrides = null) {
+        if (!this.currentItem || this.isBusy()) return;
+
         if (!overrides && this.selectedTitleIndices.length === 0) {
             toast.warning('楽曲名を選択してください');
             return;
@@ -935,7 +962,7 @@ class TimestampDecomposition {
      * スキップ
      */
     async skip() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         try {
             this.showLoading();
@@ -964,7 +991,7 @@ class TimestampDecomposition {
      * 楽曲ではないとしてマーク
      */
     async markAsNotSong() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         try {
             this.showLoading();
@@ -992,7 +1019,7 @@ class TimestampDecomposition {
      * 全体を楽曲名として登録（分割しない）
      */
     async saveAsWholeTitle() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         try {
             this.showLoading();
@@ -1028,6 +1055,8 @@ class TimestampDecomposition {
      * 戻る（undo）
      */
     async undo() {
+        if (this.isBusy()) return;
+
         if (!this.lastProcessedItem) {
             toast.warning('戻れる操作がありません');
             return;
@@ -1070,6 +1099,8 @@ class TimestampDecomposition {
      * スキャン実行
      */
     async scan() {
+        if (this.isBusy()) return;
+
         try {
             this.showLoading();
             const response = await axios.post('/api/songs/decompose/scan');
@@ -1090,6 +1121,8 @@ class TimestampDecomposition {
      * スキップ済みをpendingに戻す
      */
     async resetSkipped() {
+        if (this.isBusy()) return;
+
         const skippedCount = this.statistics?.skipped || 0;
         if (skippedCount === 0) {
             toast.info('スキップ済みのアイテムはありません');
@@ -1120,6 +1153,8 @@ class TimestampDecomposition {
      * 自動判定を一括紐付け
      */
     async bulkLink() {
+        if (this.isBusy()) return;
+
         if (!confirm('自動判定済み（確信度80%以上）のアイテムを一括で楽曲マスタに紐付けします。続行しますか？')) {
             return;
         }
@@ -1143,6 +1178,7 @@ class TimestampDecomposition {
      * ローディング表示
      */
     showLoading() {
+        this.loadingCount++;
         document.getElementById('loadingModal').classList.remove('hidden');
     }
 
@@ -1150,7 +1186,18 @@ class TimestampDecomposition {
      * ローディング非表示
      */
     hideLoading() {
-        document.getElementById('loadingModal').classList.add('hidden');
+        this.loadingCount = Math.max(0, this.loadingCount - 1);
+        // 入れ子の内側（loadNext）が終わった時点ではまだ外側の処理中なので消さない
+        if (this.loadingCount === 0) {
+            document.getElementById('loadingModal').classList.add('hidden');
+        }
+    }
+
+    /**
+     * 処理中かどうか
+     */
+    isBusy() {
+        return this.loadingCount > 0;
     }
 }
 
