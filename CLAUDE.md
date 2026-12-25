@@ -85,6 +85,7 @@ php artisan test tests/Feature/SongControllerTest.php::test_specific_method  # R
 
 - バージョンの引き上げとタグ打ちは申請時だけ。それまでの変更は `CHANGELOG.general.md` の未公開欄に溜める
 - 資料の更新が不要と判断した場合も、PR本文にその旨と点検結果を書く
+- この抜けは CI の必須チェック「Extension (general)」（`browser-extension/scripts/check-general.sh`）が止める。落ちたときは `extension:no-changelog` / `extension:no-docs-change` ラベルで黙らせる前に、スキルの「CI による強制」に従って資料を見直す
 
 ### Data Flow: タイムスタンプ → 楽曲マスタ
 

@@ -140,6 +140,18 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 - 管理者向け機能（tabCapture スキャン、チャット遅延送信、チャットのランキング通知非表示、Google AI概要非表示、Claude API、YCS APIトークン連携）はビルド時に除去される
 - Chrome Web Store に限定公開
 
+### 申請資料の整合チェック（CI）
+
+一般版を変える PR では、ストア掲載情報（`store-listing.md`）・プライバシーポリシー・`CHANGELOG.general.md` も同じ PR で更新する。抜けは CI の必須チェック「Extension (general)」が止める。
+
+```bash
+scripts/check-general.sh origin/develop   # CI と同じチェックを手元で実行
+node scripts/general-surface.mjs --write  # 資料を見直した後、権限・通信先・保存するものの一覧を更新
+```
+
+- `general-surface.json`: 一般版の権限・通信先・ブラウザ内に保存するものの一覧。ビルド結果から作り直したものと食い違うと CI が落ちる（資料の見直しが必要という合図）
+- 一般版のアップロード用 ZIP は CI が作る（develop の push で artifact、`extension-general-v*` タグで Release に添付）
+
 ### ビルドの仕組み
 
 管理者向けのコード・UIは実行時に隠すのではなく、**ビルド時に一般版の成果物から物理的に除去**される。
