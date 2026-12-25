@@ -28,6 +28,8 @@ class TimestampDecomposition {
         this.player = null;
         this.playerReady = false;
         this.videoHidden = false;
+        // 処理中（ローディング表示中）の数。確定→次のアイテム取得のように入れ子になるため数で持つ
+        this.loadingCount = 0;
 
         this.init();
     }
@@ -91,6 +93,8 @@ class TimestampDecomposition {
 
                 if (e.key === 'Enter') {
                     e.preventDefault();
+                    // 確定処理中に Enter を重ねて押しても二重に送信しない
+                    if (this.isBusy()) return;
                     this.confirmCleanup();
                 } else if (e.key === 'Escape') {
                     e.preventDefault();
@@ -124,6 +128,18 @@ class TimestampDecomposition {
         document.addEventListener('keydown', (e) => {
             // フォーカスが入力フィールドの場合はスキップ
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+                return;
+            }
+
+            // 確定などの処理中はショートカットを受け付けない。
+            // 次のアイテムが届くまで currentItem は処理済みの前のアイテムのままなので、
+            // ここで ] などを受け付けると前のアイテムの内容でパネルが開いてしまう。
+            if (this.isBusy()) {
+                // フォーカス中のボタンが Enter で押されて二重送信されるのを防ぐ。
+                // それ以外のキー（Tab や Cmd+R など）はブラウザ本来の動作に任せる。
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                }
                 return;
             }
 
@@ -735,7 +751,7 @@ class TimestampDecomposition {
      * そのまま確定するか、入力欄で微調整できるようにする。
      */
     openCleanup() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         if (this.selectedTitleIndices.length === 0 && this.selectedArtistIndices.length === 0) {
             toast.warning('先にパーツを選択してください');
@@ -883,6 +899,8 @@ class TimestampDecomposition {
      *        パーツ連結ではなくこの値で確定する（補足除去候補・微調整用）
      */
     async confirm(overrides = null) {
+        if (!this.currentItem || this.isBusy()) return;
+
         if (!overrides && this.selectedTitleIndices.length === 0) {
             toast.warning('楽曲名を選択してください');
             return;
@@ -935,7 +953,7 @@ class TimestampDecomposition {
      * スキップ
      */
     async skip() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         try {
             this.showLoading();
@@ -964,7 +982,7 @@ class TimestampDecomposition {
      * 楽曲ではないとしてマーク
      */
     async markAsNotSong() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         try {
             this.showLoading();
@@ -992,7 +1010,7 @@ class TimestampDecomposition {
      * 全体を楽曲名として登録（分割しない）
      */
     async saveAsWholeTitle() {
-        if (!this.currentItem) return;
+        if (!this.currentItem || this.isBusy()) return;
 
         try {
             this.showLoading();
@@ -1028,6 +1046,8 @@ class TimestampDecomposition {
      * 戻る（undo）
      */
     async undo() {
+        if (this.isBusy()) return;
+
         if (!this.lastProcessedItem) {
             toast.warning('戻れる操作がありません');
             return;
@@ -1143,6 +1163,7 @@ class TimestampDecomposition {
      * ローディング表示
      */
     showLoading() {
+        this.loadingCount++;
         document.getElementById('loadingModal').classList.remove('hidden');
     }
 
@@ -1150,7 +1171,18 @@ class TimestampDecomposition {
      * ローディング非表示
      */
     hideLoading() {
-        document.getElementById('loadingModal').classList.add('hidden');
+        this.loadingCount = Math.max(0, this.loadingCount - 1);
+        // 入れ子の内側（loadNext）が終わった時点ではまだ外側の処理中なので消さない
+        if (this.loadingCount === 0) {
+            document.getElementById('loadingModal').classList.add('hidden');
+        }
+    }
+
+    /**
+     * 処理中かどうか
+     */
+    isBusy() {
+        return this.loadingCount > 0;
     }
 }
 
