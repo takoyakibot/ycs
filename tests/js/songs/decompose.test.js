@@ -1,4 +1,4 @@
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 
 vi.mock('axios', () => ({
@@ -48,9 +48,18 @@ const press = (key) => document.body.dispatchEvent(new KeyboardEvent('keydown', 
 
 describe('タイムスタンプ分解・選別画面', () => {
     let nextResponses;
+    let documentListeners;
 
     beforeEach(async () => {
         vi.resetModules();
+        // 前のテストで作った画面のインスタンスが document のキー操作に反応しないよう、
+        // 登録されたリスナーを記録してテストごとに外す
+        documentListeners = [];
+        const originalAdd = document.addEventListener.bind(document);
+        vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+            documentListeners.push([type, listener, options]);
+            originalAdd(type, listener, options);
+        });
         document.body.innerHTML = IDS.map((id) => `<div id="${id}" class="hidden"></div>`).join('')
             + '<div id="noCard"><p></p></div>'
             + '<input id="cleanupTitle"><input id="cleanupArtist">';
@@ -69,6 +78,12 @@ describe('タイムスタンプ分解・選別画面', () => {
         await flush();
     });
 
+    afterEach(() => {
+        documentListeners.forEach(([type, listener, options]) => {
+            document.removeEventListener(type, listener, options);
+        });
+    });
+
     it('Enterで確定した直後、次のアイテムが届く前に]を押しても前の楽曲でパネルが開かない', async () => {
         const next = deferred();
         nextResponses.push(next.promise);
@@ -81,6 +96,8 @@ describe('タイムスタンプ分解・選別画面', () => {
 
         expect(document.getElementById('cleanupPanel').classList.contains('hidden')).toBe(true);
         expect(document.getElementById('cleanupTitle').value).toBe('');
+        // 処理中はローディング表示が出たまま（内側の loadNext が終わるまで消えない）
+        expect(document.getElementById('loadingModal').classList.contains('hidden')).toBe(false);
 
         next.resolve({ data: { item: item('second', ['次の曲', '次の歌手']) } });
         await flush();
@@ -109,5 +126,26 @@ describe('タイムスタンプ分解・選別画面', () => {
 
         expect(axios.post).toHaveBeenCalledTimes(1);
         expect(axios.post.mock.calls[0][1].id).toBe('first');
+    });
+
+    it('次のアイテムの取得に失敗しても、処理済みのアイテムをもう一度確定できない', async () => {
+        nextResponses.push(Promise.reject(new Error('network')));
+        axios.post.mockResolvedValue({ data: { song: { id: 's1' }, cascaded_count: 0 } });
+
+        press('Enter');
+        await flush();
+        await flush();
+
+        expect(document.getElementById('loadingModal').classList.contains('hidden')).toBe(true);
+        expect(document.getElementById('cardArea').classList.contains('hidden')).toBe(true);
+        expect(document.getElementById('noCard').classList.contains('hidden')).toBe(false);
+
+        press('Enter');
+        press(']');
+        press('s');
+        await flush();
+
+        expect(axios.post).toHaveBeenCalledTimes(1);
+        expect(document.getElementById('cleanupPanel').classList.contains('hidden')).toBe(true);
     });
 });

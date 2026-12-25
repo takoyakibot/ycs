@@ -91,10 +91,16 @@ class TimestampDecomposition {
                     return;
                 }
 
+                // 確定処理中は Enter / Esc を受け付けない（二重送信を防ぐ）
+                if (this.isBusy()) {
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                        e.preventDefault();
+                    }
+                    return;
+                }
+
                 if (e.key === 'Enter') {
                     e.preventDefault();
-                    // 確定処理中に Enter を重ねて押しても二重に送信しない
-                    if (this.isBusy()) return;
                     this.confirmCleanup();
                 } else if (e.key === 'Escape') {
                     e.preventDefault();
@@ -370,8 +376,10 @@ class TimestampDecomposition {
      */
     async loadNext() {
         try {
-            this.closeCleanup();
             this.showLoading();
+            this.closeCleanup();
+            // 取得が終わるまで（失敗した場合も）処理済みのアイテムに操作できないようにする
+            this.currentItem = null;
             const response = await axios.get('/api/songs/decompose/next');
 
             if (!response.data.item) {
@@ -393,6 +401,7 @@ class TimestampDecomposition {
         } catch (error) {
             console.error('次のアイテムの取得に失敗しました:', error);
             toast.error('データの取得に失敗しました');
+            this.showNoCard('データの取得に失敗しました。ページを再読み込みしてください');
         } finally {
             this.hideLoading();
         }
@@ -1090,6 +1099,8 @@ class TimestampDecomposition {
      * スキャン実行
      */
     async scan() {
+        if (this.isBusy()) return;
+
         try {
             this.showLoading();
             const response = await axios.post('/api/songs/decompose/scan');
@@ -1110,6 +1121,8 @@ class TimestampDecomposition {
      * スキップ済みをpendingに戻す
      */
     async resetSkipped() {
+        if (this.isBusy()) return;
+
         const skippedCount = this.statistics?.skipped || 0;
         if (skippedCount === 0) {
             toast.info('スキップ済みのアイテムはありません');
@@ -1140,6 +1153,8 @@ class TimestampDecomposition {
      * 自動判定を一括紐付け
      */
     async bulkLink() {
+        if (this.isBusy()) return;
+
         if (!confirm('自動判定済み（確信度80%以上）のアイテムを一括で楽曲マスタに紐付けします。続行しますか？')) {
             return;
         }
