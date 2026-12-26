@@ -251,7 +251,40 @@ function handleAdminMessage(message, sender, sendResponse) {
         .then(result => sendResponse(result))
         .catch(error => sendResponse({ error: error.message }));
       return true;
+
+    case 'TRANSCRIBE_LOCAL':
+      transcribeLocal(message.audio)
+        .then(text => sendResponse({ text }))
+        .catch(error => sendResponse({ error: error.message }));
+      return true;
   }
+}
+
+/**
+ * 録音をこのPCの whisper.cpp サーバー（scripts/whisper-server.sh）で文字起こしする（試験機能）
+ * content script からの通信はページのオリジン扱いになるため、ここで中継する
+ */
+const WHISPER_SERVER_URL = 'http://127.0.0.1:8178/inference';
+
+async function transcribeLocal(audioBase64) {
+  const bytes = Uint8Array.from(atob(audioBase64), c => c.charCodeAt(0));
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
+  form.append('language', 'ja');
+  form.append('response_format', 'json');
+
+  let response;
+  try {
+    response = await fetch(WHISPER_SERVER_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(120000) });
+  } catch (error) {
+    throw new Error(error.name === 'TimeoutError'
+      ? '文字起こしが時間内に終わりませんでした'
+      : '文字起こしサーバーに接続できません。scripts/whisper-server.sh を起動してください');
+  }
+  if (!response.ok) throw new Error(`文字起こしに失敗しました (${response.status})`);
+  const data = await response.json();
+  if (typeof data.text !== 'string') throw new Error('文字起こしに失敗しました: ' + (data.error || '結果がありません'));
+  return data.text.trim();
 }
 
 /**

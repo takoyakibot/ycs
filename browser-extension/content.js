@@ -4699,6 +4699,300 @@
     loadMarkersFromStorage();
   }
 
+  /**
+   * 【管理者版のみ・試験機能】曲頭60秒を録音し、ローカルの whisper.cpp サーバーで文字起こしする
+   *
+   * 字幕のない動画でも字幕照合を使えるかを見極めるためのもの。結果は画面に表示するだけで、
+   * YCSサーバーには送らず、音声も保存しない。
+   * サーバーの起動は scripts/whisper-server.sh、通信は background.js（TRANSCRIBE_LOCAL）が行う。
+   */
+
+  // 照合用フィンガープリントの窓（SubtitleFingerprintService の WINDOW_LEAD_SEC / WINDOW_DURATION_SEC）と揃える
+  const WINDOW_LEAD_SEC = 1;
+  const WINDOW_DURATION_SEC = 60;
+
+  const PANEL_ID = 'ycs-transcribe-trial';
+  const PLAYBACK_RATES = [1, 1.5, 2];
+
+  let recording = null; // 録音中だけ { abort } を持つ
+  let running = false;
+  let selectedRate = 1;
+
+  /** SubtitleFingerprintService::normalizeForFingerprint と同じ正規化 */
+  function normalizeForFingerprint(text) {
+    return text
+      .replace(/[[［][^[\]［］]{0,20}[\]］]/gu, '')
+      .toLowerCase()
+      .replace(/[\p{P}\p{S}\p{Z}\s]+/gu, '');
+  }
+
+  /** サーバーの照合と同じ、文字トライグラムの Jaccard 類似度 */
+  function trigramSimilarity(textA, textB) {
+    const trigrams = (text) => {
+      const chars = [...normalizeForFingerprint(text)];
+      const set = new Set();
+      for (let i = 0; i <= chars.length - 3; i++) set.add(chars.slice(i, i + 3).join(''));
+      return set;
+    };
+    const a = trigrams(textA);
+    const b = trigrams(textB);
+    if (a.size === 0 || b.size === 0) return 0;
+    let common = 0;
+    for (const t of a) if (b.has(t)) common++;
+    return common / (a.size + b.size - common);
+  }
+
+  /** SubtitleFingerprintService::extractSubtitleWindow と同じ範囲の字幕を取り出す */
+  function captionTextInWindow(segments, sec) {
+    const start = Math.max(0, sec - WINDOW_LEAD_SEC);
+    const end = sec + WINDOW_DURATION_SEC;
+    return segments
+      .filter(s => s.start + s.duration > start && s.start < end)
+      .map(s => s.text)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+      reader.onerror = () => reject(new Error('録音データを読み込めませんでした'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  /** 動画の [start, end] 秒を再生しながら録音する */
+  function recordRange(video, start, end, rate, onProgress) {
+    return new Promise((resolve, reject) => {
+      const videoId = getVideoId();
+      const destination = state.audioContext.createMediaStreamDestination();
+      // ゲインより手前から分岐するので、スピーカーを無音にしても録音できる
+      state.mediaElementSource.connect(destination);
+      const source = state.mediaElementSource;
+      const recorder = new MediaRecorder(destination.stream, {
+        mimeType: 'audio/webm;codecs=opus',
+        audioBitsPerSecond: 96000,
+      });
+      const chunks = [];
+      let done = false;
+
+      const finish = (error) => {
+        if (done) return;
+        done = true;
+        recording = null;
+        clearTimeout(deadline);
+        for (const [type, handler] of Object.entries(handlers)) video.removeEventListener(type, handler);
+        video.pause();
+
+        const cleanup = () => {
+          // 動画の切り替えで先に切断されていると disconnect は例外になる
+          try { source.disconnect(destination); } catch { /* 切断済み */ }
+          destination.stream.getTracks().forEach(t => t.stop());
+          if (error) reject(error);
+          else resolve(new Blob(chunks, { type: 'audio/webm' }));
+        };
+        if (recorder.state === 'inactive') {
+          cleanup();
+        } else {
+          recorder.onstop = cleanup;
+          recorder.stop();
+        }
+      };
+
+      const handlers = {
+        playing: () => {
+          if (isAdShowing()) return finish(new Error('広告が始まったため中止しました。広告の後にもう一度押してください'));
+          if (recorder.state === 'inactive') recorder.start();
+          else if (recorder.state === 'paused') recorder.resume();
+        },
+        // 読み込み待ちの無音を録音に含めない
+        waiting: () => { if (recorder.state === 'recording') recorder.pause(); },
+        // 動画の末尾まで再生したときも ended の前に pause が届く
+        pause: () => finish(video.ended ? undefined : new Error('動画が一時停止されたため中止しました')),
+        ended: () => finish(),
+        timeupdate: () => {
+          const now = video.currentTime;
+          if (getVideoId() !== videoId) return finish(new Error('動画が切り替わったため中止しました'));
+          if (isAdShowing()) return finish(new Error('広告が始まったため中止しました。広告の後にもう一度押してください'));
+          if (video.seeking) return;
+          if (now >= end && now < end + 3) return finish();
+          if (now < start - 2 || now >= end + 3) return finish(new Error('再生位置が動かされたため中止しました'));
+          onProgress(Math.max(0, Math.floor(now - start)));
+        },
+      };
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      recorder.onerror = () => finish(new Error('録音に失敗しました'));
+
+      const deadline = setTimeout(
+        () => finish(new Error('時間内に録音が終わりませんでした（読み込みが遅い可能性があります）')),
+        ((end - start) / rate + 60) * 1000
+      );
+      recording = { abort: () => finish(new Error('録音を中止しました')) };
+
+      const begin = () => {
+        if (done) return;
+        for (const [type, handler] of Object.entries(handlers)) video.addEventListener(type, handler);
+        video.playbackRate = rate;
+        video.play().catch(e => finish(new Error('再生を開始できませんでした: ' + e.message)));
+      };
+      // シーク前の音が混ざらないよう、一時停止とシークが済んでから再生・録音を始める
+      video.pause();
+      video.addEventListener('seeked', begin, { once: true });
+      video.currentTime = start;
+    });
+  }
+
+  async function transcribe(blob) {
+    const response = await chrome.runtime.sendMessage({
+      type: 'TRANSCRIBE_LOCAL',
+      audio: await blobToBase64(blob),
+    });
+    if (!response) throw new Error('拡張のbackgroundから応答がありません。拡張を更新し、ページを再読み込みしてください');
+    if (response.error) throw new Error(response.error);
+    return response.text;
+  }
+
+  async function loadCaptionText(videoId, sec) {
+    try {
+      const { tracks, direct } = await getCaptionTracks(videoId);
+      if (!tracks.length) return { text: '', note: 'この動画に字幕はありません' };
+      const track = pickPreferredCaptionTrack(tracks);
+      const segments = await fetchSubtitleSegments(track, videoId, direct);
+      const text = captionTextInWindow(segments || [], sec);
+      return { text, note: text ? '' : 'この区間に字幕はありません' };
+    } catch (error) {
+      return { text: '', note: '字幕を取得できませんでした: ' + error.message };
+    }
+  }
+
+  function showPanel(bodyHtml) {
+    let panel = document.getElementById(PANEL_ID);
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = PANEL_ID;
+      panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:10000;width:420px;max-height:70vh;overflow:auto;'
+        + 'background:#1a1a1a;color:#ddd;border:1px solid #456;border-radius:6px;padding:12px;font-size:12px;line-height:1.6;';
+      // YouTubeのショートカット（スペースで再生停止など）にキー操作を渡さない
+      panel.addEventListener('keydown', e => e.stopPropagation());
+      document.body.appendChild(panel);
+    }
+    panel.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+      <strong style="flex:1;">文字起こし（試験）</strong>
+      <label>次回の録音速度 <select data-role="rate">${PLAYBACK_RATES.map(r =>
+        `<option value="${r}" ${r === selectedRate ? 'selected' : ''}>${r}倍</option>`).join('')}</select></label>
+      <button type="button" data-role="close">${running ? '中止' : '閉じる'}</button>
+    </div>
+    <div data-role="body">${bodyHtml}</div>`;
+    panel.querySelector('[data-role="rate"]').addEventListener('change', (e) => { selectedRate = Number(e.target.value); });
+    panel.querySelector('[data-role="close"]').addEventListener('click', () => {
+      if (recording) recording.abort();
+      else if (!running) panel.remove();
+    });
+  }
+
+  function textBlock(title, text, note = '') {
+    return `<div style="margin-top:8px;"><strong>${escapeHtml(title)}</strong>
+    <div style="white-space:pre-wrap;user-select:text;background:#111;padding:6px;border-radius:4px;">${escapeHtml(text || note || '（文字なし）')}</div></div>`;
+  }
+
+  async function runTranscribeTrial(marker) {
+    if (running) return;
+    if (state.isScanning || state.backgroundScanVideoId) {
+      showPanel('音量スキャン中は使えません。スキャンの完了後に押してください');
+      return;
+    }
+    const video = state.videoElement;
+    const videoId = getVideoId();
+    if (!video || !videoId) return;
+    if (isAdShowing()) {
+      showPanel('広告の再生中は使えません。広告の後にもう一度押してください');
+      return;
+    }
+
+    running = true;
+    const sec = Math.floor(marker.time);
+    const rate = selectedRate;
+    const before = {
+      time: video.currentTime, rate: video.playbackRate, muted: video.muted, volume: video.volume, paused: video.paused,
+    };
+    let html;
+
+    try {
+      showPanel('録音の準備をしています…');
+      if (!initAudioAnalysis() || !state.mediaElementSource) {
+        throw new Error('音声を取り込めませんでした。ページを再読み込みしてからもう一度押してください');
+      }
+      if (state.audioContext.state === 'suspended') await state.audioContext.resume();
+
+      let blob;
+      try {
+        // 動画側の音量・ミュートは録音にも効くため、スピーカーは gain で無音にして動画側は最大にする
+        setAudioGain(true);
+        video.muted = false;
+        video.volume = 1;
+        const start = Math.max(0, sec - WINDOW_LEAD_SEC);
+        const end = Math.min(sec + WINDOW_DURATION_SEC, video.duration || Infinity);
+        const total = Math.round(end - start);
+        blob = await recordRange(video, start, end, rate, (elapsed) => {
+          const body = document.querySelector(`#${PANEL_ID} [data-role="body"]`);
+          if (body) body.textContent = `録音中… ${elapsed} / ${total}秒（${rate}倍・スピーカーは無音）`;
+        });
+      } finally {
+        video.playbackRate = before.rate;
+        video.muted = before.muted;
+        video.volume = before.volume;
+        setAudioGain(false);
+        if (getVideoId() === videoId) {
+          video.currentTime = before.time;
+          if (!before.paused) video.play().catch(() => {});
+        }
+      }
+
+      showPanel('文字起こし中…');
+      const startedAt = performance.now();
+      const text = await transcribe(blob);
+      const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+
+      showPanel('YouTubeの字幕を取得しています…');
+      const caption = getVideoId() === videoId
+        ? await loadCaptionText(videoId, sec)
+        : { text: '', note: '動画が切り替わったため取得していません' };
+
+      const similarity = caption.text ? trigramSimilarity(text, caption.text).toFixed(3) : '—';
+      html = `<div>${escapeHtml(marker.text || '（曲名なし）')} / ${sec}秒 / ${rate}倍で録音 / ${Math.round(blob.size / 1024)}KB / 文字起こし${elapsedSec}秒</div>
+      <div>字幕との類似度: <strong>${similarity}</strong>（照合のしきい値は 0.15）</div>
+      ${textBlock('文字起こし', text)}
+      ${textBlock('YouTubeの字幕', caption.text, caption.note)}`;
+    } catch (error) {
+      console.warn('[YCS] 文字起こし（試験）エラー:', error);
+      html = `<span style="color:#f99;">${escapeHtml(error.message)}</span>`;
+    } finally {
+      running = false;
+    }
+    showPanel(html);
+  }
+
+  /** タイムスタンプ一覧の各行に「文字」ボタンを足す（一般版の成果物に残さないため、行のHTMLとは別に追加する） */
+  function addTranscribeButtons(listEl) {
+    listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'vdg-ts-suggest-btn';
+      btn.title = 'ここから60秒を録音し、このPCで文字起こしする（試験）';
+      btn.tabIndex = -1;
+      btn.textContent = '文字';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const marker = state.tsMarkers.find(m => m.id === parseInt(row.dataset.markerId));
+        if (marker) runTranscribeTrial(marker);
+      });
+      row.appendChild(btn);
+    });
+  }
+
   function formatTimestamp(seconds) {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -4764,6 +5058,8 @@
         }
       });
     });
+
+    addTranscribeButtons(listEl);
 
     listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
       row.addEventListener('click', (e) => {
