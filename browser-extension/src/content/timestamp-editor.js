@@ -1,4 +1,5 @@
 import state from './state.js';
+import { IS_GENERAL_EDITION } from './edition.js';
 import { TS_HISTORY_LIMIT, TS_HISTORY_COALESCE_MS } from './config.js';
 import { escapeHtml, updateTimeMarker } from './utils.js';
 import { drawVolumeGraph, getZoomLevel } from './volume-graph.js';
@@ -8,6 +9,7 @@ import {
   showSongCandidates, buildLyricsSplitCandidates, showLyricsPastePopup,
   onSongInputForSuggest, cancelSongSuggest,
 } from './song-candidates.js';
+import { addTranscribeButtons } from './transcribe-trial.js';
 
 function formatTimestamp(seconds) {
   const h = Math.floor(seconds / 3600);
@@ -74,6 +76,8 @@ export function updateTimestampList() {
       }
     });
   });
+
+  if (!IS_GENERAL_EDITION) addTranscribeButtons(listEl);
 
   listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
     row.addEventListener('click', (e) => {
