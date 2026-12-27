@@ -184,6 +184,28 @@ class ExtensionSubtitleTargetsTest extends TestCase
         $response->assertStatus(200)->assertJsonPath('count', 0);
     }
 
+    /**
+     * @dataProvider recheckProvider
+     */
+    public function test_rechecks_unavailable_archives_after_interval(int $publishedDaysAgo, int $flaggedDaysAgo, int $expected): void
+    {
+        $archive = $this->createArchiveWithTsItem('recheckvid1', ['published_at' => now()->subDays($publishedDaysAgo)]);
+        $archive->update(['subtitles_unavailable_at' => now()->subDays($flaggedDaysAgo)]);
+
+        $this->requestTargets()->assertStatus(200)->assertJsonPath('count', $expected);
+    }
+
+    public static function recheckProvider(): array
+    {
+        return [
+            '最近の動画・記録から2日' => [10, 2, 0],
+            '最近の動画・記録から4日' => [10, 4, 1],
+            '古い動画・記録から4日' => [100, 4, 0],
+            '古い動画・記録から29日' => [100, 29, 0],
+            '古い動画・記録から31日' => [100, 31, 1],
+        ];
+    }
+
     public function test_mark_unavailable_flags_archive(): void
     {
         $archive = $this->createArchiveWithTsItem('target00001');

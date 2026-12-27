@@ -19,6 +19,18 @@ class SubtitleApiController extends Controller
 {
     use ManageAccessControl;
 
+    /**
+     * 「字幕なし」と記録した動画を、再び一括取得の対象に戻すまでの日数（#1074）
+     *
+     * 自動字幕は配信後しばらくして付くため、公開から間もない動画は短い間隔で確認し直す。
+     * 古い動画も、取得の失敗による誤判定から回復できるよう、長い間隔で確認する。
+     */
+    private const RECENT_VIDEO_DAYS = 30;
+
+    private const RECHECK_DAYS_RECENT = 3;
+
+    private const RECHECK_DAYS_DEFAULT = 30;
+
     public function __construct(
         private SubtitleFingerprintService $fingerprintService,
         private SubtitleMatchingService $matchingService,
@@ -140,14 +152,22 @@ class SubtitleApiController extends Controller
      * 字幕未取得アーカイブの一覧を取得（Chrome拡張の一括取得スキャン用）
      *
      * アクセス可能なチャンネルの表示中アーカイブのうち、
-     * 表示中のタイムスタンプがあり字幕が未保存のものを返す
+     * 表示中のタイムスタンプがあり字幕が未保存のものを返す。
+     * 「字幕なし」と記録された動画は、一定期間が過ぎるまで除外する
      */
     public function subtitleTargets(Request $request)
     {
         $targets = $this->accessibleDisplayedArchives($request->user())
             ->whereHas('tsItemsDisplay')
             ->whereNotIn('video_id', VideoSubtitle::query()->select('video_id'))
-            ->whereNull('subtitles_unavailable_at')
+            ->where(function ($q) {
+                $q->whereNull('subtitles_unavailable_at')
+                    ->orWhere('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_DEFAULT))
+                    ->orWhere(function ($q) {
+                        $q->where('published_at', '>=', now()->subDays(self::RECENT_VIDEO_DAYS)->toDateString())
+                            ->where('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_RECENT));
+                    });
+            })
             ->orderByDesc('published_at')
             ->limit(500)
             ->get(['video_id', 'title']);
@@ -158,7 +178,7 @@ class SubtitleApiController extends Controller
     /**
      * 字幕が存在しないことを記録（Chrome拡張から報告）
      *
-     * 字幕一括取得スキャンの対象から除外するためのフラグ。
+     * 字幕一括取得スキャンの対象から一定期間除外するためのフラグ。
      * 後から字幕が付いた場合はstore()で自動的にクリアされる
      */
     public function markSubtitlesUnavailable(Request $request)

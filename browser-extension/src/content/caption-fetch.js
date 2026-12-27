@@ -58,6 +58,11 @@ export async function getCaptionTracksViaInnerTube(videoId) {
   });
   if (!response.ok) throw new Error(`InnerTube API error: ${response.status}`);
   const data = await response.json();
+  // 再生不可のエラー応答にも字幕トラックは含まれない。「字幕なし」と取り違えないようエラーにする（#1074）
+  const status = data.playabilityStatus?.status;
+  if (status !== 'OK') {
+    throw new Error(`字幕の有無を確認できませんでした（${status || '応答が不正'}）`);
+  }
   const captionTracks = data.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
   return captionTracks.map(track => ({
     languageCode: track.languageCode || '',
@@ -80,16 +85,22 @@ export async function fetchTimedTextDirect(baseUrl) {
 }
 
 export async function getCaptionTracks(videoId) {
-  let tracks;
+  let confirmedEmpty = false;
   try {
-    tracks = await getCaptionTracksFromPage();
+    const tracks = await getCaptionTracksFromPage();
     if (tracks && tracks.length > 0) return { tracks, direct: false };
+    confirmedEmpty = Array.isArray(tracks);
   } catch (e) {
     if (e.message.includes('動画を取得できません')) throw e;
     console.warn('[YCS] page bridge経由の字幕トラック取得に失敗:', e.message);
   }
-  tracks = await getCaptionTracksViaInnerTube(videoId);
-  return { tracks: tracks || [], direct: true };
+  try {
+    return { tracks: await getCaptionTracksViaInnerTube(videoId), direct: true };
+  } catch (e) {
+    // 再生できているページ自体が「字幕なし」を示していれば、InnerTube 側の失敗に関わらずそれを採用する
+    if (confirmedEmpty) return { tracks: [], direct: true };
+    throw e;
+  }
 }
 
 export async function fetchSubtitleSegments(track, videoId, direct) {
