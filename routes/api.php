@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AudioTranscriptionApiController;
 use App\Http\Controllers\ChatReplayApiController;
 use App\Http\Controllers\HighlightDetectionApiController;
 use App\Http\Controllers\PublicSubtitleApiController;
@@ -54,6 +55,15 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
 
     Route::post('extension/chat-replay-data', [ChatReplayApiController::class, 'store'])
         ->middleware('throttle:30,1');
+
+    Route::get('extension/transcriptions', [AudioTranscriptionApiController::class, 'index'])
+        ->middleware('throttle:song-match');
+
+    Route::post('extension/transcriptions', [AudioTranscriptionApiController::class, 'store'])
+        ->middleware('throttle:song-match');
+
+    Route::post('extension/transcriptions/{transcription}/select', [AudioTranscriptionApiController::class, 'select'])
+        ->middleware('throttle:song-match');
 
     Route::get('extension/timestamp-status', [SubtitleApiController::class, 'timestampStatus'])
         ->middleware('throttle:30,1');
