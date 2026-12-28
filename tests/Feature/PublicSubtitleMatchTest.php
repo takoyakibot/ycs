@@ -124,7 +124,7 @@ class PublicSubtitleMatchTest extends TestCase
     public function test_validates_subtitle_text_max_length(): void
     {
         $response = $this->postJson('/api/public/subtitle-matches', [
-            'subtitle_text' => str_repeat('あ', 2001),
+            'subtitle_text' => str_repeat('あ', 5001),
         ]);
 
         $response->assertStatus(422)
@@ -152,6 +152,28 @@ class PublicSubtitleMatchTest extends TestCase
         ]);
 
         $response->assertStatus(200);
+    }
+
+    public function test_legacy_short_window_matches_current_fingerprint(): void
+    {
+        // 照合先は120秒ぶん。旧版の拡張は duration_sec なしで、その一部にあたる短い字幕を送ってくる
+        $song = $this->createMappedFingerprint();
+        $chars = mb_str_split('ぁぃぅぇぉゃゅょっゎがぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽはひふへほまみむめもやゆよらりるれろわをんアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲンガギグゲゴザジズゼゾ');
+        $full = self::LYRICS_TEXT.implode('', $chars);
+        SubtitleFingerprint::query()->update([
+            'trigrams' => json_encode(SubtitleFingerprintService::generateTrigrams($full)),
+        ]);
+
+        $request = ['subtitle_text' => self::LYRICS_TEXT, 'threshold' => 0.9];
+
+        $this->postJson('/api/public/subtitle-matches', $request)
+            ->assertStatus(200)
+            ->assertJsonPath('candidates.0.song_id', $song->id);
+
+        // 現行の長さとして送れば通常のJaccardで比べるため、同じしきい値では一致しない
+        $this->postJson('/api/public/subtitle-matches', $request + ['duration_sec' => 120])
+            ->assertStatus(200)
+            ->assertJsonPath('candidates', []);
     }
 
     public function test_validates_threshold(): void

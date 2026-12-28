@@ -19,6 +19,9 @@ class SubtitleMatchingService
      *   （ASR字幕は歌唱ごとの認識ブレやMCの混入で類似度が下がる）
      * - 異曲ペアのノイズは最大0.089で、0.15とは明確に分離している
      * 0.5では大半の同一曲を取りこぼすため0.15とする
+     *
+     * 窓を120秒に延ばした際の再実測（2026-12-28、#1079）でも、同一曲の最高類似度は中央値0.329、
+     * 異曲の最高類似度は上位1%で0.099に収まっており、0.15のままとした
      */
     public const DEFAULT_THRESHOLD = 0.15;
 
@@ -95,6 +98,9 @@ class SubtitleMatchingService
 
     /**
      * トライグラム配列から候補楽曲を返す（公開API用。チャンネルコンテキストなし→常に全件検索）
+     *
+     * @param  int  $durationSec  照合したい字幕が何秒ぶんか。現行の窓より短い場合（旧版の拡張）は、
+     *                            窓の長さの差で類似度が下がらないように補正して比べる
      */
     public function getCandidateSongsForTrigrams(array $trigrams, int $durationSec = SubtitleFingerprintService::WINDOW_DURATION_SEC, float $threshold = self::DEFAULT_THRESHOLD): array
     {
@@ -106,11 +112,15 @@ class SubtitleMatchingService
 
         $displayTsItemIds = TsItem::where('is_display', '1')->select('id');
 
-        SubtitleFingerprint::where('duration_sec', $durationSec)
+        $isShortQuery = $durationSec < SubtitleFingerprintService::WINDOW_DURATION_SEC;
+
+        SubtitleFingerprint::where('duration_sec', SubtitleFingerprintService::WINDOW_DURATION_SEC)
             ->whereIn('ts_item_id', $displayTsItemIds)
-            ->chunkById(500, function ($chunk) use ($trigrams, $threshold, &$results) {
+            ->chunkById(500, function ($chunk) use ($trigrams, $isShortQuery, $threshold, &$results) {
                 foreach ($chunk as $other) {
-                    $similarity = self::jaccardSimilarity($trigrams, $other->trigrams);
+                    $similarity = $isShortQuery
+                        ? self::shortQuerySimilarity($trigrams, $other->trigrams)
+                        : self::jaccardSimilarity($trigrams, $other->trigrams);
                     if ($similarity >= $threshold) {
                         $results->push([
                             'fingerprint' => $other,
@@ -175,6 +185,25 @@ class SubtitleMatchingService
         }
 
         return $intersectionCount / $unionCount;
+    }
+
+    /**
+     * 短い窓のトライグラムを、長い窓のフィンガープリントと比べるときの類似度
+     *
+     * そのままのJaccardでは、照合先にしかない後半の歌詞が分母に入り、同じ曲でも値が半分近くまで下がる。
+     * 照合先の大きさを照合元と同じまでに抑えて計算する。
+     */
+    public static function shortQuerySimilarity(array $queryTrigrams, array $targetTrigrams): float
+    {
+        if (empty($queryTrigrams) || empty($targetTrigrams)) {
+            return 0.0;
+        }
+
+        $query = array_flip($queryTrigrams);
+        $target = array_flip($targetTrigrams);
+        $intersectionCount = count(array_intersect_key($query, $target));
+
+        return $intersectionCount / (count($query) + min(count($query), count($target)) - $intersectionCount);
     }
 
     /**

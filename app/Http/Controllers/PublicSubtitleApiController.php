@@ -6,9 +6,18 @@ use App\Services\SubtitleFingerprintService;
 use App\Services\SubtitleMatchingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 
 class PublicSubtitleApiController extends Controller
 {
+    /**
+     * duration_sec を送らないクライアントの字幕の長さ
+     *
+     * 一般版拡張 0.1.0 は60秒ぶんの字幕を duration_sec なしで送ってくる（#1079）。
+     * 0.1.0 が使われなくなったら、60秒の受け付けごと外してよい。
+     */
+    private const LEGACY_DURATION_SEC = 60;
+
     public function __construct(
         private SubtitleMatchingService $matchingService,
     ) {}
@@ -16,19 +25,19 @@ class PublicSubtitleApiController extends Controller
     /**
      * 公開字幕照合API
      *
-     * クライアントから60秒窓のテキストを受け取り、サーバー側でトライグラムを生成して照合する。
+     * クライアントから曲頭の字幕テキストを受け取り、サーバー側でトライグラムを生成して照合する。
      * 認証不要・読み取り専用・IPスロットル。
      */
     public function match(Request $request)
     {
         $validated = $request->validate([
-            'subtitle_text' => ['required', 'string', 'max:2000'],
-            'duration_sec' => ['sometimes', 'integer', 'in:60'],
+            'subtitle_text' => ['required', 'string', 'max:5000'],
+            'duration_sec' => ['sometimes', 'integer', Rule::in([self::LEGACY_DURATION_SEC, SubtitleFingerprintService::WINDOW_DURATION_SEC])],
             'threshold' => ['sometimes', 'numeric', 'between:0.01,1'],
         ]);
 
         $text = $validated['subtitle_text'];
-        $durationSec = $validated['duration_sec'] ?? SubtitleFingerprintService::WINDOW_DURATION_SEC;
+        $durationSec = $validated['duration_sec'] ?? self::LEGACY_DURATION_SEC;
         $threshold = isset($validated['threshold'])
             ? (float) $validated['threshold']
             : SubtitleMatchingService::DEFAULT_THRESHOLD;

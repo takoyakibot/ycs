@@ -3,7 +3,8 @@
 /**
  * 字幕照合の窓の起点を「歌い出し」に変えたときの効果を、保存済みの字幕だけで測る（読み取り専用）
  *
- * 現行はタイムスタンプから60秒の字幕を照合に使うため、前奏が長い曲では歌詞がほとんど入らない。
+ * タイムスタンプから60秒の窓では、前奏が長い曲で歌詞がほとんど入らない。
+ * 公開済みの拡張 0.1.0 が送る字幕でも、120秒の照合データで候補が出るかも測る（#1079）。
  * 同じ曲の別動画どうしが正しく引き当てられるかを、窓の取り方ごとに比べる（関連: #547）。
  *
  * デプロイ不要。手元のファイルを標準入力で渡し、アプリのディレクトリで実行する:
@@ -36,9 +37,16 @@ $maxTakes = 4;
 $anchorLimitSec = 120;
 
 $variants = [
-    'current' => '現行: TSから60秒',
-    'long' => '延長: TSから120秒',
+    'short' => 'TSから60秒（#1079 以前）',
+    'long' => 'TSから120秒（現行）',
     'anchored' => '歌い出しから60秒',
+    'legacyBefore' => '拡張0.1.0（TSの前後30秒）→ 60秒の照合データ',
+    'legacyAfter' => '拡張0.1.0（TSの前後30秒）→ 120秒の照合データ（補正あり）',
+];
+// 照合元と照合先で窓が違うもの: [照合元の窓, 照合先の窓]
+$pairs = [
+    'legacyBefore' => ['legacy', 'short'],
+    'legacyAfter' => ['legacy', 'long'],
 ];
 $buckets = ['0-14秒' => 15, '15-29秒' => 30, '30-44秒' => 45, '45秒以上' => PHP_INT_MAX];
 $startedAt = microtime(true);
@@ -97,7 +105,7 @@ $findAnchor = function (array $segments, int $tsNum) use ($anchorLimitSec): ?int
 };
 
 $items = [];
-$trigrams = array_fill_keys(array_keys($variants), []);
+$trigrams = array_fill_keys(['short', 'long', 'anchored', 'legacy'], []);
 $noAnchor = 0;
 foreach ($itemsByVideo as $videoId => $takes) {
     // 動画ごとに読んで捨てる（字幕の全文は大きい）
@@ -115,9 +123,10 @@ foreach ($itemsByVideo as $videoId => $takes) {
             'intro' => $anchor === null ? null : max(0, $anchor - $tsNum),
         ];
         $windows = [
-            'current' => [$tsNum, 60],
+            'short' => [$tsNum, 60],
             'long' => [$tsNum, 120],
             'anchored' => [$anchor ?? $tsNum, 60],
+            'legacy' => [$tsNum - 30 + Fingerprint::WINDOW_LEAD_SEC, 60 - Fingerprint::WINDOW_LEAD_SEC],
         ];
         foreach ($windows as $key => [$from, $duration]) {
             $trigrams[$key][$i] = Fingerprint::generateTrigrams($service->extractSubtitleWindow($segments, $from, $duration));
@@ -153,11 +162,13 @@ printf("対象: %d曲 / %d件（字幕のある動画が2本以上ある曲は�
 printf("TSから%d秒以内に文字のある字幕がない: %d件\n", $anchorLimitSec, $noAnchor);
 
 foreach ($variants as $key => $label) {
-    $sets = $trigrams[$key];
+    [$queryKey, $poolKey] = $pairs[$key] ?? [$key, $key];
+    $sets = $trigrams[$queryKey];
+    $pool = $trigrams[$poolKey];
 
     // 総当たりを避けるため、トライグラム → 件 の索引で共通数を数える
     $index = [];
-    foreach ($sets as $i => $set) {
+    foreach ($pool as $i => $set) {
         if (count($set) < Fingerprint::MIN_TRIGRAM_COUNT) {
             continue;
         }
@@ -182,7 +193,7 @@ foreach ($variants as $key => $label) {
 
         $common = [];
         foreach ($sets[$i] as $t) {
-            foreach ($index[$t] as $j) {
+            foreach ($index[$t] ?? [] as $j) {
                 $common[$j] = ($common[$j] ?? 0) + 1;
             }
         }
@@ -192,7 +203,9 @@ foreach ($variants as $key => $label) {
             if ($items[$j]['video'] === $item['video']) {
                 continue;
             }
-            $similarity = $n / ($size + count($sets[$j]) - $n);
+            // legacyAfter は Matching::shortQuerySimilarity と同じ補正
+            $poolSize = $key === 'legacyAfter' ? min($size, count($pool[$j])) : count($pool[$j]);
+            $similarity = $n / ($size + $poolSize - $n);
             $song = $items[$j]['song'];
             $bySong[$song] = max($bySong[$song] ?? 0, $similarity);
         }

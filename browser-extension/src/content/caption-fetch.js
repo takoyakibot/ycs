@@ -114,7 +114,7 @@ export async function fetchSubtitleSegments(track, videoId, direct) {
 // サーバーの照合データと同じ窓（SubtitleFingerprintService の WINDOW_LEAD_SEC / WINDOW_DURATION_SEC）。
 // ずれると同じ曲でも類似度が下がるため、変更するときは必ず両方そろえること
 const WINDOW_LEAD_SEC = 1;
-const WINDOW_DURATION_SEC = 60;
+export const WINDOW_DURATION_SEC = 120;
 
 export function extractSubtitleWindow(segments, sec) {
   const start = Math.max(0, sec - WINDOW_LEAD_SEC);

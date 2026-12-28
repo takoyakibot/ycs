@@ -1411,7 +1411,7 @@
   // サーバーの照合データと同じ窓（SubtitleFingerprintService の WINDOW_LEAD_SEC / WINDOW_DURATION_SEC）。
   // ずれると同じ曲でも類似度が下がるため、変更するときは必ず両方そろえること
   const WINDOW_LEAD_SEC = 1;
-  const WINDOW_DURATION_SEC = 60;
+  const WINDOW_DURATION_SEC = 120;
 
   function extractSubtitleWindow(segments, sec) {
     const start = Math.max(0, sec - WINDOW_LEAD_SEC);
@@ -1444,7 +1444,7 @@
     if (!state.ycsServerUrl) {
       await loadYcsApiSettings();
     }
-    const body = { subtitle_text: subtitleText };
+    const body = { subtitle_text: subtitleText, duration_sec: WINDOW_DURATION_SEC };
     if (threshold !== null) {
       body.threshold = threshold;
     }

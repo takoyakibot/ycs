@@ -11,6 +11,7 @@ import {
   getCaptionTracks,
   fetchSubtitleSegments,
   extractSubtitleWindow,
+  WINDOW_DURATION_SEC,
 } from './caption-fetch.js';
 
 export {
@@ -47,7 +48,7 @@ async function fetchPublicSongCandidates(subtitleText, threshold = null) {
   if (!state.ycsServerUrl) {
     await loadYcsApiSettings();
   }
-  const body = { subtitle_text: subtitleText };
+  const body = { subtitle_text: subtitleText, duration_sec: WINDOW_DURATION_SEC };
   if (threshold !== null) {
     body.threshold = threshold;
   }
