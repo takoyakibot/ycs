@@ -206,6 +206,34 @@ class ExtensionSubtitleTargetsTest extends TestCase
         ];
     }
 
+    public function test_untried_archives_come_before_rechecks(): void
+    {
+        // 公開日は再確認の動画のほうが新しいが、未確認の動画を先に返す
+        $this->createArchiveWithTsItem('untriedold1', ['published_at' => now()->subYears(2)]);
+        foreach (['recheckold1' => [100, 40], 'recheckold2' => [200, 60], 'recentvideo' => [10, 4]] as $videoId => [$published, $flagged]) {
+            $this->createArchiveWithTsItem($videoId, ['published_at' => now()->subDays($published)])
+                ->update(['subtitles_unavailable_at' => now()->subDays($flagged)]);
+        }
+
+        $videoIds = collect($this->requestTargets()->json('targets'))->pluck('video_id')->all();
+
+        $this->assertSame(['untriedold1', 'recentvideo', 'recheckold2', 'recheckold1'], $videoIds);
+    }
+
+    public function test_rechecks_are_capped_and_rotate(): void
+    {
+        for ($i = 0; $i < 60; $i++) {
+            $this->createArchiveWithTsItem(sprintf('capped%05d', $i), ['published_at' => now()->subYear()])
+                ->update(['subtitles_unavailable_at' => now()->subDays(40)]);
+        }
+
+        $first = $this->requestTargets()->assertJsonPath('count', 50)->json('targets');
+
+        // 確認し直した50件は対象から外れ、残りの10件に順番が回る
+        Archive::whereIn('video_id', array_column($first, 'video_id'))->update(['subtitles_unavailable_at' => now()]);
+        $this->requestTargets()->assertJsonPath('count', 10);
+    }
+
     public function test_mark_unavailable_flags_archive(): void
     {
         $archive = $this->createArchiveWithTsItem('target00001');

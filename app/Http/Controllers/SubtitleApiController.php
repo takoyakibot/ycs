@@ -31,6 +31,16 @@ class SubtitleApiController extends Controller
 
     private const RECHECK_DAYS_DEFAULT = 30;
 
+    /** 一括取得の対象として1回に返す件数の上限 */
+    private const SUBTITLE_TARGETS_LIMIT = 500;
+
+    /**
+     * そのうち再確認に使う件数の上限
+     *
+     * 字幕のない動画は増え続けるため、再確認だけで毎回の一括取得が長引かないように抑える。
+     */
+    private const RECHECK_TARGETS_LIMIT = 50;
+
     public function __construct(
         private SubtitleFingerprintService $fingerprintService,
         private SubtitleMatchingService $matchingService,
@@ -153,24 +163,42 @@ class SubtitleApiController extends Controller
      *
      * アクセス可能なチャンネルの表示中アーカイブのうち、
      * 表示中のタイムスタンプがあり字幕が未保存のものを返す。
-     * 「字幕なし」と記録された動画は、一定期間が過ぎるまで除外する
+     * 「字幕なし」と記録された動画は、一定期間が過ぎるまで除外し、
+     * その後は件数を絞って末尾に加える
      */
     public function subtitleTargets(Request $request)
     {
-        $targets = $this->accessibleDisplayedArchives($request->user())
+        $base = $this->accessibleDisplayedArchives($request->user())
             ->whereHas('tsItemsDisplay')
-            ->whereNotIn('video_id', VideoSubtitle::query()->select('video_id'))
-            ->where(function ($q) {
-                $q->whereNull('subtitles_unavailable_at')
-                    ->orWhere('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_DEFAULT))
-                    ->orWhere(function ($q) {
-                        $q->where('published_at', '>=', now()->subDays(self::RECENT_VIDEO_DAYS)->toDateString())
-                            ->where('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_RECENT));
-                    });
-            })
+            ->whereNotIn('video_id', VideoSubtitle::query()->select('video_id'));
+
+        // 未確認の動画を優先し、再確認は残りの枠で行う
+        $targets = (clone $base)
+            ->whereNull('subtitles_unavailable_at')
             ->orderByDesc('published_at')
-            ->limit(500)
+            ->limit(self::SUBTITLE_TARGETS_LIMIT)
             ->get(['video_id', 'title']);
+
+        $recheckLimit = min(self::RECHECK_TARGETS_LIMIT, self::SUBTITLE_TARGETS_LIMIT - $targets->count());
+        if ($recheckLimit > 0) {
+            $recentSince = now()->subDays(self::RECENT_VIDEO_DAYS)->toDateString();
+
+            // 字幕が後から付きやすい最近の動画を先に、残りは最後の確認が古い順に回す
+            $rechecks = (clone $base)
+                ->where(function ($q) use ($recentSince) {
+                    $q->where('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_DEFAULT))
+                        ->orWhere(function ($q) use ($recentSince) {
+                            $q->where('published_at', '>=', $recentSince)
+                                ->where('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_RECENT));
+                        });
+                })
+                ->orderByRaw('CASE WHEN published_at >= ? THEN 0 ELSE 1 END', [$recentSince])
+                ->orderBy('subtitles_unavailable_at')
+                ->limit($recheckLimit)
+                ->get(['video_id', 'title']);
+
+            $targets = $targets->concat($rechecks);
+        }
 
         return $this->targetsResponse($targets);
     }
