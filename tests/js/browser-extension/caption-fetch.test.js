@@ -15,14 +15,14 @@ const { extractSubtitleWindow, getCaptionTracks } = await import('../../../brows
 
 describe('extractSubtitleWindow', () => {
   // サーバーの SubtitleFingerprintService::extractSubtitleWindow と同じ範囲であることを固定する
-  it('開始1秒前から60秒後までに重なる字幕を取り出す', () => {
+  it('開始1秒前から120秒後までに重なる字幕を取り出す', () => {
     const segments = [
       { start: 80, duration: 5, text: '曲前のトーク' },
       { start: 90, duration: 9, text: '99秒ちょうどに終わる' },
       { start: 95, duration: 5, text: '開始をまたぐ' },
       { start: 130, duration: 5, text: '30秒後' },
-      { start: 159, duration: 5, text: '末尾' },
-      { start: 160, duration: 5, text: '60秒ちょうどに始まる' },
+      { start: 219, duration: 5, text: '末尾' },
+      { start: 220, duration: 5, text: '120秒ちょうどに始まる' },
     ];
     expect(extractSubtitleWindow(segments, 100)).toBe('開始をまたぐ 30秒後 末尾');
   });
