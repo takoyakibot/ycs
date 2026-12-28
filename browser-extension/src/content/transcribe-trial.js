@@ -1,12 +1,13 @@
 /**
  * 【管理者版のみ・試験機能】曲頭（字幕照合と同じ120秒）を録音し、ローカルの whisper.cpp サーバーで文字起こしする
  *
- * 字幕のない動画でも字幕照合を使えるかを見極めるためのもの。結果は画面に表示するだけで、
- * YCSサーバーには送らず、音声も保存しない。
+ * 字幕のない動画でも字幕照合を使えるかを見極めるためのもの。文字起こしの文字を公開照合API（読み取り専用）に
+ * 送って曲名候補を表示する。結果はどこにも保存せず、音声はこのPCの外に出さない。
  * サーバーの起動は scripts/whisper-server.sh、通信は background.js（TRANSCRIBE_LOCAL）が行う。
  */
 import state from './state.js';
 import { getVideoId, isAdShowing, escapeHtml } from './utils.js';
+import { loadYcsApiSettings } from './api.js';
 import { initAudioAnalysis, setAudioGain } from './audio.js';
 import {
   pickPreferredCaptionTrack, getCaptionTracks, fetchSubtitleSegments,
@@ -15,6 +16,9 @@ import {
 
 const PANEL_ID = 'ycs-transcribe-trial';
 const PLAYBACK_RATES = [1, 1.5, 2];
+// 正解との差を見るため、通常のしきい値（0.15）に届かない候補も表示する
+const CANDIDATE_THRESHOLD = 0.05;
+const CANDIDATE_LIMIT = 5;
 
 let recording = null; // 録音中だけ { abort } を持つ
 let running = false;
@@ -157,6 +161,34 @@ async function loadCaptionText(videoId, sec) {
   }
 }
 
+/** 文字起こしの文字で曲名候補を引く。失敗しても文字起こしの結果は見せたいので、例外にせず note で返す */
+export async function fetchCandidates(text) {
+  try {
+    if (!state.ycsServerUrl) await loadYcsApiSettings();
+    const response = await fetch(`${state.ycsServerUrl}/api/public/subtitle-matches`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ subtitle_text: text, duration_sec: WINDOW_DURATION_SEC, threshold: CANDIDATE_THRESHOLD }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 422 && data.errors?.duration_sec) {
+      return { candidates: [], note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
+    }
+    if (!response.ok) return { candidates: [], note: `候補を取得できませんでした (${response.status})` };
+    const candidates = (data.candidates || []).slice(0, CANDIDATE_LIMIT);
+    return { candidates, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
+  } catch (error) {
+    return { candidates: [], note: '候補を取得できませんでした: ' + error.message };
+  }
+}
+
+function candidatesText(candidates) {
+  return candidates.map((c, i) => {
+    const title = c.song_title || c.text || '';
+    return `${i + 1}. ${c.similarity.toFixed(3)}  ${title}${c.song_artist ? ` / ${c.song_artist}` : ''}（${c.match_count}件一致）`;
+  }).join('\n');
+}
+
 function showPanel(bodyHtml) {
   let panel = document.getElementById(PANEL_ID);
   if (!panel) {
@@ -246,6 +278,9 @@ export async function runTranscribeTrial(marker) {
     const text = await transcribe(blob);
     const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
 
+    showPanel('曲名候補を検索しています…');
+    const matched = await fetchCandidates(text);
+
     showPanel('YouTubeの字幕を取得しています…');
     const caption = getVideoId() === videoId
       ? await loadCaptionText(videoId, sec)
@@ -253,7 +288,8 @@ export async function runTranscribeTrial(marker) {
 
     const similarity = caption.text ? trigramSimilarity(text, caption.text).toFixed(3) : '—';
     html = `<div>${escapeHtml(marker.text || '（曲名なし）')} / ${sec}秒 / ${rate}倍で録音 / ${Math.round(blob.size / 1024)}KB / 文字起こし${elapsedSec}秒</div>
-      <div>字幕との類似度: <strong>${similarity}</strong>（照合のしきい値は 0.15）</div>
+      <div>字幕との類似度: <strong>${similarity}</strong></div>
+      ${textBlock('曲名候補（文字起こしから。通常は 0.15 以上を採用）', candidatesText(matched.candidates), matched.note)}
       ${textBlock('文字起こし', text)}
       ${textBlock('YouTubeの字幕', caption.text, caption.note)}`;
   } catch (error) {

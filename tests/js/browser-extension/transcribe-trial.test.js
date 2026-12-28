@@ -2,7 +2,7 @@
  * 文字起こし（試験）の比較処理のテスト
  * サーバー側（SubtitleFingerprintService / SubtitleMatchingService）と同じ計算であることを固定する
  */
-import { vi, describe, it, expect } from 'vitest';
+import { vi, describe, it, expect, beforeEach } from 'vitest';
 
 globalThis.chrome = { runtime: { getManifest: vi.fn().mockReturnValue({}) } };
 
@@ -11,7 +11,7 @@ vi.mock('../../../browser-extension/src/content/audio.js', () => ({
   setAudioGain: vi.fn(),
 }));
 
-const { normalizeForFingerprint, trigramSimilarity } =
+const { normalizeForFingerprint, trigramSimilarity, fetchCandidates } =
   await import('../../../browser-extension/src/content/transcribe-trial.js');
 
 describe('normalizeForFingerprint', () => {
@@ -38,5 +38,35 @@ describe('trigramSimilarity', () => {
   it('短すぎる・空の文字列は0になる', () => {
     expect(trigramSimilarity('あい', 'あい')).toBe(0);
     expect(trigramSimilarity('', 'あいうえ')).toBe(0);
+  });
+});
+
+describe('fetchCandidates', () => {
+  const respond = (status, body) => {
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
+  };
+
+  beforeEach(() => {
+    globalThis.chrome.storage = { local: { get: vi.fn().mockResolvedValue({ ycsServerUrl: 'https://example.test/' }) } };
+  });
+
+  it('120秒ぶんの字幕として公開照合APIに送り、上位5件を返す', async () => {
+    respond(200, { candidates: Array.from({ length: 7 }, (_, i) => ({ song_title: `曲${i}`, similarity: 0.5 })) });
+    const { candidates, note } = await fetchCandidates('歌詞');
+    expect(candidates).toHaveLength(5);
+    expect(note).toBe('');
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe('https://example.test/api/public/subtitle-matches');
+    expect(JSON.parse(options.body)).toEqual({ subtitle_text: '歌詞', duration_sec: 120, threshold: 0.05 });
+  });
+
+  it('サーバーが120秒に未対応なら、その旨を返す', async () => {
+    respond(422, { errors: { duration_sec: ['invalid'] } });
+    expect((await fetchCandidates('歌詞')).note).toContain('120秒の照合に対応していません');
+  });
+
+  it('通信に失敗しても例外にしない', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('offline'));
+    expect(await fetchCandidates('歌詞')).toEqual({ candidates: [], note: '候補を取得できませんでした: offline' });
   });
 });
