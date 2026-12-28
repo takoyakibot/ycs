@@ -4737,6 +4737,11 @@
   // 正解との差を見るため、通常のしきい値（0.15）に届かない候補も表示する
   const CANDIDATE_THRESHOLD = 0.05;
   const CANDIDATE_LIMIT = 5;
+  // 正解の曲が照合データに無いのかを見分けるため、無関係の曲も混じる値まで下げて問い合わせる
+  const PRESENCE_THRESHOLD = 0.01;
+  const MIN_TRIGRAM_COUNT = 20; // SubtitleFingerprintService::MIN_TRIGRAM_COUNT
+  // 3文字の並びのうち重複しないものの割合。これ未満なら同じ文の繰り返しとみなす
+  const REPEAT_RATIO = 0.4;
 
   // 1曲ずつの試験と、まとめて比較（transcribe-batch.js）で共有する状態。同時には動かさない
   const session = {
@@ -4753,16 +4758,23 @@
       .replace(/[\p{P}\p{S}\p{Z}\s]+/gu, '');
   }
 
+  function trigramList(text) {
+    const chars = [...normalizeForFingerprint(text)];
+    return Array.from({ length: Math.max(0, chars.length - 2) }, (_, i) => chars.slice(i, i + 3).join(''));
+  }
+
+  /** 聞き取りに失敗しているとみられる理由。問題がなければ空文字 */
+  function hearingProblem(text) {
+    const all = trigramList(text);
+    const distinct = new Set(all).size;
+    if (all.length && distinct / all.length < REPEAT_RATIO) return '聞き取り失敗（同じ文の繰り返し）';
+    return distinct < MIN_TRIGRAM_COUNT ? '聞き取り失敗（聞き取れた文字が少ない）' : '';
+  }
+
   /** サーバーの照合と同じ、文字トライグラムの Jaccard 類似度 */
   function trigramSimilarity(textA, textB) {
-    const trigrams = (text) => {
-      const chars = [...normalizeForFingerprint(text)];
-      const set = new Set();
-      for (let i = 0; i <= chars.length - 3; i++) set.add(chars.slice(i, i + 3).join(''));
-      return set;
-    };
-    const a = trigrams(textA);
-    const b = trigrams(textB);
+    const a = new Set(trigramList(textA));
+    const b = new Set(trigramList(textB));
     if (a.size === 0 || b.size === 0) return 0;
     let common = 0;
     for (const t of a) if (b.has(t)) common++;
@@ -4859,14 +4871,29 @@
     });
   }
 
-  async function transcribe(blob) {
+  async function transcribe(blob, noContext) {
     const response = await chrome.runtime.sendMessage({
       type: 'TRANSCRIBE_LOCAL',
       audio: await blobToBase64(blob),
+      noContext,
     });
     if (!response) throw new Error('拡張のbackgroundから応答がありません。拡張を更新し、ページを再読み込みしてください');
     if (response.error) throw new Error(response.error);
     return response.text;
+  }
+
+  /** 文字起こしする。聞き取りに失敗していたら、同じ録音のまま前の文を引き継がない設定でやり直す */
+  async function transcribeWithRetry(blob) {
+    const text = await transcribe(blob, false);
+    const problem = hearingProblem(text);
+    if (!problem) return { text, problem, retried: false };
+
+    const retryText = await transcribe(blob, true);
+    const retryProblem = hearingProblem(retryText);
+    const kinds = t => new Set(trigramList(t)).size;
+    return !retryProblem || kinds(retryText) > kinds(text)
+      ? { text: retryText, problem: retryProblem, retried: true }
+      : { text, problem, retried: true };
   }
 
   async function loadCaptionSegments(videoId) {
@@ -4885,24 +4912,28 @@
     return { text, note: text ? '' : (note || 'この区間に字幕はありません') };
   }
 
-  /** 文字起こしの文字で曲名候補を引く。失敗しても文字起こしの結果は見せたいので、例外にせず failed と note で返す */
+  /**
+   * 文字起こしの文字で曲名候補を引く。candidates は表示する上位、all は無関係の曲も含む全件
+   * 失敗しても文字起こしの結果は見せたいので、例外にせず failed と note で返す
+   */
   async function fetchCandidates(text) {
     try {
       if (!state.ycsServerUrl) await loadYcsApiSettings();
       const response = await fetch(`${state.ycsServerUrl}/api/public/subtitle-matches`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ subtitle_text: text, duration_sec: WINDOW_DURATION_SEC, threshold: CANDIDATE_THRESHOLD }),
+        body: JSON.stringify({ subtitle_text: text, duration_sec: WINDOW_DURATION_SEC, threshold: PRESENCE_THRESHOLD }),
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 422 && data.errors?.duration_sec) {
-        return { candidates: [], failed: true, note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
+        return { candidates: [], all: [], failed: true, note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
       }
-      if (!response.ok) return { candidates: [], failed: true, note: `候補を取得できませんでした (${response.status})` };
-      const candidates = (data.candidates || []).slice(0, CANDIDATE_LIMIT);
-      return { candidates, failed: false, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
+      if (!response.ok) return { candidates: [], all: [], failed: true, note: `候補を取得できませんでした (${response.status})` };
+      const all = data.candidates || [];
+      const candidates = all.filter(c => c.similarity >= CANDIDATE_THRESHOLD).slice(0, CANDIDATE_LIMIT);
+      return { candidates, all, failed: false, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
     } catch (error) {
-      return { candidates: [], failed: true, note: '候補を取得できませんでした: ' + error.message };
+      return { candidates: [], all: [], failed: true, note: '候補を取得できませんでした: ' + error.message };
     }
   }
 
@@ -4913,8 +4944,8 @@
     }).join('\n');
   }
 
-  /** onClose を渡すと、閉じる（中止）ボタンの動作を差し替える */
-  function showPanel(bodyHtml, { onClose } = {}) {
+  /** onClose は処理中の「中止」、onRemove はパネルを閉じるときに呼ぶ */
+  function showPanel(bodyHtml, { onClose, onRemove } = {}) {
     let panel = document.getElementById(PANEL_ID);
     if (!panel) {
       panel = document.createElement('div');
@@ -4937,7 +4968,10 @@
     panel.querySelector('[data-role="close"]').addEventListener('click', () => {
       if (session.running && onClose) onClose();
       else if (session.recording) session.recording.abort();
-      else if (!session.running) panel.remove();
+      else if (!session.running) {
+        onRemove?.();
+        panel.remove();
+      }
     });
     return panel;
   }
@@ -5015,7 +5049,7 @@
 
       showPanel('文字起こし中…');
       const startedAt = performance.now();
-      const text = await transcribe(blob);
+      const { text, problem, retried } = await transcribeWithRetry(blob);
       const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
 
       showPanel('曲名候補を検索しています…');
@@ -5029,8 +5063,8 @@
       const similarity = caption.text ? trigramSimilarity(text, caption.text).toFixed(3) : '—';
       html = `<div>${escapeHtml(marker.text || '（曲名なし）')} / ${sec}秒 / ${rate}倍で録音 / ${Math.round(blob.size / 1024)}KB / 文字起こし${elapsedSec}秒</div>
       <div>字幕との類似度: <strong>${similarity}</strong></div>
-      ${textBlock('曲名候補（文字起こしから。通常は 0.15 以上を採用）', candidatesText(matched.candidates), matched.note)}
-      ${textBlock('文字起こし', text)}
+      ${textBlock('曲名候補（文字起こしから。通常は 0.15 以上を採用）', candidatesText(matched.candidates), problem || matched.note)}
+      ${textBlock(`文字起こし${retried ? '（設定を変えてやり直し済み）' : ''}`, text)}
       ${textBlock('YouTubeの字幕', caption.text, caption.note)}`;
     } catch (error) {
       console.warn('[YCS] 文字起こし（試験）エラー:', error);
@@ -5068,7 +5102,13 @@
   const ADOPT_THRESHOLD = 0.15; // SubtitleMatchingService::DEFAULT_THRESHOLD
   const AD_WAIT_LIMIT_SEC = 300;
   const MAX_AD_RETRIES = 3;
+  // 行の rank に入れる、順位以外の値
   const NOT_COUNTED = 'skip';
+  const NO_DATA = 'nodata'; // 照合データに正解の曲が無い
+  const UNHEARD = 'unheard'; // 文字起こしに失敗
+  const VERDICT_LABELS = {
+    0: '候補に無い', [NO_DATA]: '照合データなしの可能性', [UNHEARD]: '聞き取り失敗', [NOT_COUNTED]: '数えない',
+  };
 
   const rowsByVideo = new Map(); // videoId → Map(秒 → 行)
   let cancelled = false;
@@ -5104,13 +5144,28 @@
     return { rank: 0, sure: false };
   }
 
+  /**
+   * 照合データに正解の曲がありそうか。all は無関係の曲も並ぶところまでしきい値を下げた候補
+   * 曲名の表記の揺れで「無い」と誤らないよう、曲名の部分に含まれるだけでも「ある」とみなす
+   */
+  function isInData(markerText, all) {
+    if (findCorrectRank(markerText, all).sure) return true;
+    const title = nameParts(markerText || '')[0] || '';
+    return all.some(c => {
+      const t = c.song_title ? nameKey(c.song_title) : nameParts(c.text || '')[0] || '';
+      return (t.length >= 3 && title.includes(t)) || (title.length >= 3 && t.includes(title));
+    });
+  }
+
   function summarize(rows) {
-    const counted = rows.filter(r => r.status === 'done' && typeof r.rank === 'number');
+    const counted = rows.filter(r => r.status === 'done' && r.rank !== NOT_COUNTED);
     const adopted = counted.filter(r => r.candidates[0]?.similarity >= ADOPT_THRESHOLD);
     return {
       total: counted.length,
       first: counted.filter(r => r.rank === 1).length,
       top5: counted.filter(r => r.rank >= 1).length,
+      noData: counted.filter(r => r.rank === NO_DATA).length,
+      unheard: counted.filter(r => r.rank === UNHEARD).length,
       adoptedCorrect: adopted.filter(r => r.rank === 1).length,
       adoptedWrong: adopted.filter(r => r.rank !== 1).length,
     };
@@ -5136,6 +5191,10 @@
   function judge(row) {
     const { rank, sure } = findCorrectRank(row.title, row.candidates);
     row.rank = rank ?? NOT_COUNTED;
+    if (rank === 0) {
+      if (row.problem) row.rank = UNHEARD;
+      else if (!isInData(row.title, row.all)) row.rank = NO_DATA;
+    }
     row.needsCheck = rank > 0 && !sure;
   }
 
@@ -5146,6 +5205,7 @@
     if (!s.total) return [];
     return [
       `正解が1位: ${s.first} / ${s.total}曲（上位5件に入った: ${s.top5}曲）`,
+      ...(s.noData || s.unheard ? [`聞き取り失敗 ${s.unheard}曲、照合データなしの可能性 ${s.noData}曲を除くと: ${s.first} / ${s.total - s.noData - s.unheard}曲`] : []),
       `${ADOPT_THRESHOLD}以上で1位が正解: ${s.adoptedCorrect}曲、${ADOPT_THRESHOLD}以上で1位が別の曲: ${s.adoptedWrong}曲`,
     ];
   }
@@ -5160,12 +5220,12 @@
     const lines = [`動画: https://www.youtube.com/watch?v=${videoId}`, ...summaryLines(rows)];
     for (const r of rows.filter(row => row.status !== 'waiting')) {
       const verdict = r.status !== 'done' ? `失敗: ${r.note}`
-        : r.rank === NOT_COUNTED ? '数えない'
-        : r.rank === 0 ? '候補に無い' : `${r.rank}位${r.needsCheck ? '（要確認）' : ''}`;
+        : VERDICT_LABELS[r.rank] ?? `${r.rank}位${r.needsCheck ? '（要確認）' : ''}`;
       lines.push('', `[${formatTimeDisplay(r.sec)}] ${r.title || '（曲名なし）'} → ${verdict}`
         + `（${r.rate}倍${r.captionSimilarity == null ? '' : `・字幕との類似度 ${r.captionSimilarity.toFixed(3)}`}）`);
       r.candidates.forEach((c, i) => lines.push(`  ${i + 1}. ${candidateLabel(c)}`));
       if (r.status === 'done' && !r.candidates.length) lines.push(`  ${r.note}`);
+      if (r.retried) lines.push('  （設定を変えて文字起こしをやり直し済み）');
       if (r.rank !== 1 && r.text) lines.push(`  文字起こし: ${r.text.replace(/\s+/g, ' ').trim()}`);
     }
     return lines.join('\n');
@@ -5176,9 +5236,12 @@
       return { waiting: '', working: '処理中…', error: `<span style="color:#f99;">${escapeHtml(row.note)}</span>` }[row.status];
     }
     const options = [
-      ...row.candidates.map((_, i) => [i + 1, `${i + 1}位`]), [0, '候補に無い'], [NOT_COUNTED, '数えない'],
+      ...row.candidates.map((_, i) => [i + 1, `${i + 1}位`]),
+      [0, VERDICT_LABELS[0]], ...[NO_DATA, UNHEARD, NOT_COUNTED].map(v => [v, VERDICT_LABELS[v]]),
     ].map(([value, label]) => `<option value="${value}" ${value === row.rank ? 'selected' : ''}>${label}</option>`);
-    return `<select data-verdict="${index}">${options.join('')}</select>${row.needsCheck ? '<div style="color:#fc6;">要確認</div>' : ''}`;
+    // 声が録れているかを耳で確かめるためのもの
+    const play = row.rank !== 1 && row.blob && !session.running ? `<button type="button" data-play="${index}">録音を再生／停止</button>` : '';
+    return `<select data-verdict="${index}">${options.join('')}</select>${play}${row.needsCheck ? '<div style="color:#fc6;">要確認</div>' : ''}`;
   }
 
   function render(videoId, rows, message = '') {
@@ -5206,7 +5269,10 @@
         <td ${cell} title="${escapeHtml(r.candidates.map((c, n) => `${n + 1}. ${candidateLabel(c)}`).join('\n'))}">${
           escapeHtml(r.candidates[0] ? candidateLabel(r.candidates[0]) : (r.status === 'done' ? r.note : ''))}</td>
         <td ${cell}>${verdictCell(r, i)}</td></tr>`).join('')}
-    </table>`, { onClose: () => { cancelled = true; session.recording?.abort(); setStatus('中止しています…'); } });
+    </table>`, {
+      onClose: () => { cancelled = true; session.recording?.abort(); setStatus('中止しています…'); },
+      onRemove: stopPlayback,
+    });
 
     const showEstimate = () => {
       const el = panel.querySelector('[data-role="estimate"]');
@@ -5231,12 +5297,32 @@
       rows[el.dataset.select].selected = el.checked;
       render(videoId, rows, message);
     }));
+    panel.querySelectorAll('[data-play]').forEach(el => el.addEventListener('click', () => togglePlayback(rows[el.dataset.play])));
     panel.querySelectorAll('[data-verdict]').forEach(el => el.addEventListener('change', () => {
       const row = rows[el.dataset.verdict];
-      row.rank = el.value === NOT_COUNTED ? NOT_COUNTED : Number(el.value);
+      row.rank = /^\d+$/.test(el.value) ? Number(el.value) : el.value;
       row.needsCheck = false;
       render(videoId, rows, panel.querySelector('[data-role="status"]').textContent);
     }));
+  }
+
+  let playing = null; // { audio, row, url }
+
+  function stopPlayback() {
+    if (!playing) return;
+    playing.audio.pause();
+    URL.revokeObjectURL(playing.url);
+    playing = null;
+  }
+
+  function togglePlayback(row) {
+    const wasPlaying = playing?.row === row && !playing.audio.ended;
+    stopPlayback();
+    if (wasPlaying) return;
+    state.videoElement?.pause();
+    const url = URL.createObjectURL(row.blob);
+    playing = { audio: new Audio(url), row, url };
+    playing.audio.play().catch(error => setStatus('録音を再生できませんでした: ' + error.message));
   }
 
   function setStatus(text) {
@@ -5280,18 +5366,21 @@
   }
 
   async function processRow(video, videoId, row, caption, label) {
-    // 候補の検索だけ失敗した行は、録音し直さずに検索からやり直す
-    if (!row.text) {
+    // 途中で失敗した行は、録音し直さずに失敗したところからやり直す
+    if (!row.blob) {
       row.rate = session.rate;
-      const blob = await recordWithAdRetry(video, videoId, row, label);
+      row.blob = await recordWithAdRetry(video, videoId, row, label);
+    }
+    if (!row.text) {
       setStatus(`${label} 文字起こし中…`);
-      row.text = await transcribe(blob);
+      Object.assign(row, await transcribeWithRetry(row.blob));
     }
     setStatus(`${label} 曲名候補を検索しています…`);
-    const { candidates, failed, note } = await fetchCandidates(row.text);
+    const { candidates, all, failed, note } = await fetchCandidates(row.text);
     if (failed) throw new Error(note);
     row.candidates = candidates;
-    row.note = note;
+    row.all = all;
+    row.note = row.problem || note;
     const captionText = captionTextAt(caption, row.sec).text;
     row.captionSimilarity = captionText ? trigramSimilarity(row.text, captionText) : null;
     row.status = 'done';
@@ -5307,6 +5396,7 @@
       return;
     }
 
+    stopPlayback();
     session.running = true;
     cancelled = false;
     const targets = pendingRows(rows);

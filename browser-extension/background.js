@@ -253,7 +253,7 @@ function handleAdminMessage(message, sender, sendResponse) {
       return true;
 
     case 'TRANSCRIBE_LOCAL':
-      transcribeLocal(message.audio)
+      transcribeLocal(message.audio, message.noContext)
         .then(text => sendResponse({ text }))
         .catch(error => sendResponse({ error: error.message }));
       return true;
@@ -266,12 +266,14 @@ function handleAdminMessage(message, sender, sendResponse) {
  */
 const WHISPER_SERVER_URL = 'http://127.0.0.1:8178/inference';
 
-async function transcribeLocal(audioBase64) {
+async function transcribeLocal(audioBase64, noContext = false) {
   const bytes = Uint8Array.from(atob(audioBase64), c => c.charCodeAt(0));
   const form = new FormData();
   form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
   form.append('language', 'ja');
   form.append('response_format', 'json');
+  // 直前に出した文を次の区間に引き継がない（同じ文を繰り返し続けるのを防ぐ）
+  if (noContext) form.append('max_context', '0');
 
   let response;
   try {

@@ -10,7 +10,7 @@ vi.mock('../../../browser-extension/src/content/audio.js', () => ({
   setAudioGain: vi.fn(),
 }));
 
-const { findCorrectRank, summarize, resultText } =
+const { findCorrectRank, isInData, summarize, resultText } =
   await import('../../../browser-extension/src/content/transcribe-batch.js');
 
 const song = (song_title, similarity = 0.3) => ({ song_title, song_artist: '歌手', similarity });
@@ -53,7 +53,19 @@ describe('summarize', () => {
   it('しきい値以上の正解と誤りを分け、未処理・数えない行を除く', () => {
     expect(summarize([
       row(1, 0.3), row(1, 0.1), row(2, 0.2), row(0, null), row('skip', 0.5), row(1, 0.5, { status: 'waiting' }),
-    ])).toEqual({ total: 4, first: 2, top5: 3, adoptedCorrect: 1, adoptedWrong: 1 });
+    ])).toEqual({ total: 4, first: 2, top5: 3, noData: 0, unheard: 0, adoptedCorrect: 1, adoptedWrong: 1 });
+  });
+});
+
+describe('isInData', () => {
+  it('曲名が全候補に無ければ照合データなしとみなす', () => {
+    expect(isInData('クラクラ / Ado', [song('新時代'), song('惑星ループ')])).toBe(false);
+    expect(isInData('クラクラ / Ado', [song('新時代'), song('クラクラ')])).toBe(true);
+  });
+
+  it('表記の揺れは「ある」とみなし、歌手名に含まれるだけの曲名は数えない', () => {
+    expect(isInData('ウィーアー！ / きただにひろし', [song('ウィーアー！ for the new world')])).toBe(true);
+    expect(isInData('ばかじゃないのに / ずっと真夜中でいいのに。', [song('真夜中')])).toBe(false);
   });
 });
 
@@ -63,5 +75,13 @@ describe('resultText', () => {
     const text = resultText('vid', [row(0, 0.1)]);
     expect(text).toContain('歌詞の本文');
     expect(text).toContain('候補に無い');
+  });
+});
+
+describe('原因別の集計', () => {
+  it('聞き取り失敗と照合データなしを除いた正解数も出す', () => {
+    const text = resultText('vid', [row(1, 0.3), row('unheard', null), row('nodata', null)]);
+    expect(text).toContain('正解が1位: 1 / 3曲');
+    expect(text).toContain('聞き取り失敗 1曲、照合データなしの可能性 1曲を除くと: 1 / 1曲');
   });
 });

@@ -11,7 +11,7 @@ vi.mock('../../../browser-extension/src/content/audio.js', () => ({
   setAudioGain: vi.fn(),
 }));
 
-const { normalizeForFingerprint, trigramSimilarity, fetchCandidates } =
+const { normalizeForFingerprint, trigramSimilarity, fetchCandidates, hearingProblem, transcribeWithRetry } =
   await import('../../../browser-extension/src/content/transcribe-trial.js');
 
 describe('normalizeForFingerprint', () => {
@@ -57,7 +57,14 @@ describe('fetchCandidates', () => {
     expect(note).toBe('');
     const [url, options] = fetch.mock.calls[0];
     expect(url).toBe('https://example.test/api/public/subtitle-matches');
-    expect(JSON.parse(options.body)).toEqual({ subtitle_text: '歌詞', duration_sec: 120, threshold: 0.05 });
+    expect(JSON.parse(options.body)).toEqual({ subtitle_text: '歌詞', duration_sec: 120, threshold: 0.01 });
+  });
+
+  it('0.05未満の候補は表示用に含めず、all にだけ残す', async () => {
+    respond(200, { candidates: [{ song_title: 'A', similarity: 0.06 }, { song_title: 'B', similarity: 0.02 }] });
+    const { candidates, all } = await fetchCandidates('歌詞');
+    expect(candidates.map(c => c.song_title)).toEqual(['A']);
+    expect(all).toHaveLength(2);
   });
 
   it('サーバーが120秒に未対応なら、その旨を返す', async () => {
@@ -67,6 +74,49 @@ describe('fetchCandidates', () => {
 
   it('通信に失敗しても例外にしない', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('offline'));
-    expect(await fetchCandidates('歌詞')).toEqual({ candidates: [], failed: true, note: '候補を取得できませんでした: offline' });
+    expect(await fetchCandidates('歌詞')).toEqual({ candidates: [], all: [], failed: true, note: '候補を取得できませんでした: offline' });
+  });
+});
+
+const LYRICS = '窓の外には小さな花が咲いてあなたの声が聞こえてくるような気がしました';
+
+describe('hearingProblem', () => {
+  it('実際に出た繰り返しを失敗とみなす', () => {
+    expect(hearingProblem('次回予告 次回予告 次回予告 次回予告 me')).toContain('繰り返し');
+    expect(hearingProblem('作詞・作曲・編曲 初音ミク '.repeat(20))).toContain('繰り返し');
+  });
+
+  it('サビが2回ある程度の繰り返しは失敗とみなさない', () => {
+    expect(hearingProblem(LYRICS + LYRICS)).toBe('');
+  });
+
+  it('文字がほとんど無いときも失敗とみなす', () => {
+    expect(hearingProblem('')).toContain('文字が少ない');
+    expect(hearingProblem('ららら、はい')).toContain('文字が少ない');
+  });
+});
+
+describe('transcribeWithRetry', () => {
+  const reply = (...texts) => {
+    globalThis.chrome.runtime.sendMessage = vi.fn();
+    texts.forEach(text => chrome.runtime.sendMessage.mockResolvedValueOnce({ text }));
+  };
+  const loop = '次回予告 '.repeat(10);
+
+  it('聞き取れていればやり直さない', async () => {
+    reply(LYRICS);
+    expect(await transcribeWithRetry(new Blob(['a']))).toEqual({ text: LYRICS, problem: '', retried: false });
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('繰り返しなら前の文を引き継がない設定でやり直す', async () => {
+    reply(loop, LYRICS);
+    expect(await transcribeWithRetry(new Blob(['a']))).toEqual({ text: LYRICS, problem: '', retried: true });
+    expect(chrome.runtime.sendMessage.mock.calls[1][0].noContext).toBe(true);
+  });
+
+  it('やり直しても駄目なら失敗のまま返す', async () => {
+    reply(loop, '');
+    expect(await transcribeWithRetry(new Blob(['a']))).toMatchObject({ text: loop, retried: true, problem: expect.stringContaining('繰り返し') });
   });
 });

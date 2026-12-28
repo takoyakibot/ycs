@@ -19,6 +19,11 @@ const PLAYBACK_RATES = [1, 1.5, 2];
 // 正解との差を見るため、通常のしきい値（0.15）に届かない候補も表示する
 const CANDIDATE_THRESHOLD = 0.05;
 const CANDIDATE_LIMIT = 5;
+// 正解の曲が照合データに無いのかを見分けるため、無関係の曲も混じる値まで下げて問い合わせる
+const PRESENCE_THRESHOLD = 0.01;
+const MIN_TRIGRAM_COUNT = 20; // SubtitleFingerprintService::MIN_TRIGRAM_COUNT
+// 3文字の並びのうち重複しないものの割合。これ未満なら同じ文の繰り返しとみなす
+const REPEAT_RATIO = 0.4;
 
 // 1曲ずつの試験と、まとめて比較（transcribe-batch.js）で共有する状態。同時には動かさない
 export const session = {
@@ -35,16 +40,23 @@ export function normalizeForFingerprint(text) {
     .replace(/[\p{P}\p{S}\p{Z}\s]+/gu, '');
 }
 
+function trigramList(text) {
+  const chars = [...normalizeForFingerprint(text)];
+  return Array.from({ length: Math.max(0, chars.length - 2) }, (_, i) => chars.slice(i, i + 3).join(''));
+}
+
+/** 聞き取りに失敗しているとみられる理由。問題がなければ空文字 */
+export function hearingProblem(text) {
+  const all = trigramList(text);
+  const distinct = new Set(all).size;
+  if (all.length && distinct / all.length < REPEAT_RATIO) return '聞き取り失敗（同じ文の繰り返し）';
+  return distinct < MIN_TRIGRAM_COUNT ? '聞き取り失敗（聞き取れた文字が少ない）' : '';
+}
+
 /** サーバーの照合と同じ、文字トライグラムの Jaccard 類似度 */
 export function trigramSimilarity(textA, textB) {
-  const trigrams = (text) => {
-    const chars = [...normalizeForFingerprint(text)];
-    const set = new Set();
-    for (let i = 0; i <= chars.length - 3; i++) set.add(chars.slice(i, i + 3).join(''));
-    return set;
-  };
-  const a = trigrams(textA);
-  const b = trigrams(textB);
+  const a = new Set(trigramList(textA));
+  const b = new Set(trigramList(textB));
   if (a.size === 0 || b.size === 0) return 0;
   let common = 0;
   for (const t of a) if (b.has(t)) common++;
@@ -141,14 +153,29 @@ export function recordRange(video, start, end, rate, onProgress) {
   });
 }
 
-export async function transcribe(blob) {
+async function transcribe(blob, noContext) {
   const response = await chrome.runtime.sendMessage({
     type: 'TRANSCRIBE_LOCAL',
     audio: await blobToBase64(blob),
+    noContext,
   });
   if (!response) throw new Error('拡張のbackgroundから応答がありません。拡張を更新し、ページを再読み込みしてください');
   if (response.error) throw new Error(response.error);
   return response.text;
+}
+
+/** 文字起こしする。聞き取りに失敗していたら、同じ録音のまま前の文を引き継がない設定でやり直す */
+export async function transcribeWithRetry(blob) {
+  const text = await transcribe(blob, false);
+  const problem = hearingProblem(text);
+  if (!problem) return { text, problem, retried: false };
+
+  const retryText = await transcribe(blob, true);
+  const retryProblem = hearingProblem(retryText);
+  const kinds = t => new Set(trigramList(t)).size;
+  return !retryProblem || kinds(retryText) > kinds(text)
+    ? { text: retryText, problem: retryProblem, retried: true }
+    : { text, problem, retried: true };
 }
 
 export async function loadCaptionSegments(videoId) {
@@ -167,24 +194,28 @@ export function captionTextAt({ segments, note }, sec) {
   return { text, note: text ? '' : (note || 'この区間に字幕はありません') };
 }
 
-/** 文字起こしの文字で曲名候補を引く。失敗しても文字起こしの結果は見せたいので、例外にせず failed と note で返す */
+/**
+ * 文字起こしの文字で曲名候補を引く。candidates は表示する上位、all は無関係の曲も含む全件
+ * 失敗しても文字起こしの結果は見せたいので、例外にせず failed と note で返す
+ */
 export async function fetchCandidates(text) {
   try {
     if (!state.ycsServerUrl) await loadYcsApiSettings();
     const response = await fetch(`${state.ycsServerUrl}/api/public/subtitle-matches`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ subtitle_text: text, duration_sec: WINDOW_DURATION_SEC, threshold: CANDIDATE_THRESHOLD }),
+      body: JSON.stringify({ subtitle_text: text, duration_sec: WINDOW_DURATION_SEC, threshold: PRESENCE_THRESHOLD }),
     });
     const data = await response.json().catch(() => ({}));
     if (response.status === 422 && data.errors?.duration_sec) {
-      return { candidates: [], failed: true, note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
+      return { candidates: [], all: [], failed: true, note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
     }
-    if (!response.ok) return { candidates: [], failed: true, note: `候補を取得できませんでした (${response.status})` };
-    const candidates = (data.candidates || []).slice(0, CANDIDATE_LIMIT);
-    return { candidates, failed: false, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
+    if (!response.ok) return { candidates: [], all: [], failed: true, note: `候補を取得できませんでした (${response.status})` };
+    const all = data.candidates || [];
+    const candidates = all.filter(c => c.similarity >= CANDIDATE_THRESHOLD).slice(0, CANDIDATE_LIMIT);
+    return { candidates, all, failed: false, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
   } catch (error) {
-    return { candidates: [], failed: true, note: '候補を取得できませんでした: ' + error.message };
+    return { candidates: [], all: [], failed: true, note: '候補を取得できませんでした: ' + error.message };
   }
 }
 
@@ -195,8 +226,8 @@ function candidatesText(candidates) {
   }).join('\n');
 }
 
-/** onClose を渡すと、閉じる（中止）ボタンの動作を差し替える */
-export function showPanel(bodyHtml, { onClose } = {}) {
+/** onClose は処理中の「中止」、onRemove はパネルを閉じるときに呼ぶ */
+export function showPanel(bodyHtml, { onClose, onRemove } = {}) {
   let panel = document.getElementById(PANEL_ID);
   if (!panel) {
     panel = document.createElement('div');
@@ -219,7 +250,10 @@ export function showPanel(bodyHtml, { onClose } = {}) {
   panel.querySelector('[data-role="close"]').addEventListener('click', () => {
     if (session.running && onClose) onClose();
     else if (session.recording) session.recording.abort();
-    else if (!session.running) panel.remove();
+    else if (!session.running) {
+      onRemove?.();
+      panel.remove();
+    }
   });
   return panel;
 }
@@ -297,7 +331,7 @@ export async function runTranscribeTrial(marker) {
 
     showPanel('文字起こし中…');
     const startedAt = performance.now();
-    const text = await transcribe(blob);
+    const { text, problem, retried } = await transcribeWithRetry(blob);
     const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
 
     showPanel('曲名候補を検索しています…');
@@ -311,8 +345,8 @@ export async function runTranscribeTrial(marker) {
     const similarity = caption.text ? trigramSimilarity(text, caption.text).toFixed(3) : '—';
     html = `<div>${escapeHtml(marker.text || '（曲名なし）')} / ${sec}秒 / ${rate}倍で録音 / ${Math.round(blob.size / 1024)}KB / 文字起こし${elapsedSec}秒</div>
       <div>字幕との類似度: <strong>${similarity}</strong></div>
-      ${textBlock('曲名候補（文字起こしから。通常は 0.15 以上を採用）', candidatesText(matched.candidates), matched.note)}
-      ${textBlock('文字起こし', text)}
+      ${textBlock('曲名候補（文字起こしから。通常は 0.15 以上を採用）', candidatesText(matched.candidates), problem || matched.note)}
+      ${textBlock(`文字起こし${retried ? '（設定を変えてやり直し済み）' : ''}`, text)}
       ${textBlock('YouTubeの字幕', caption.text, caption.note)}`;
   } catch (error) {
     console.warn('[YCS] 文字起こし（試験）エラー:', error);
