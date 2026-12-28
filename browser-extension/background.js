@@ -253,12 +253,21 @@ function handleAdminMessage(message, sender, sendResponse) {
       return true;
 
     case 'TRANSCRIBE_LOCAL':
-      transcribeLocal(message.audio, message.noContext)
+      transcribeLocal(message.audio, message.settings)
         .then(text => sendResponse({ text }))
         .catch(error => sendResponse({ error: error.message }));
       return true;
   }
 }
+
+/** 同じ録音を何通りか試すための設定。キーは結果と一緒にサーバーへ保存する */
+const TRANSCRIBE_SETTINGS = {
+  default: {},
+  // 直前に出した文を次の区間に引き継がない（同じ文を繰り返し続けるのを防ぐ）
+  no_context: { max_context: '0' },
+  // 聞き取りの候補を広げて、別の結果を出させる
+  temperature: { max_context: '0', temperature: '0.4' },
+};
 
 /**
  * 録音をこのPCの whisper.cpp サーバー（scripts/whisper-server.sh）で文字起こしする（試験機能）
@@ -266,14 +275,13 @@ function handleAdminMessage(message, sender, sendResponse) {
  */
 const WHISPER_SERVER_URL = 'http://127.0.0.1:8178/inference';
 
-async function transcribeLocal(audioBase64, noContext = false) {
+async function transcribeLocal(audioBase64, settings) {
   const bytes = Uint8Array.from(atob(audioBase64), c => c.charCodeAt(0));
   const form = new FormData();
   form.append('file', new Blob([bytes], { type: 'audio/webm' }), 'audio.webm');
   form.append('language', 'ja');
   form.append('response_format', 'json');
-  // 直前に出した文を次の区間に引き継がない（同じ文を繰り返し続けるのを防ぐ）
-  if (noContext) form.append('max_context', '0');
+  for (const [key, value] of Object.entries(TRANSCRIBE_SETTINGS[settings] || {})) form.append(key, value);
 
   let response;
   try {
