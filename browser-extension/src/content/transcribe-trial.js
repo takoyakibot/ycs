@@ -20,9 +20,12 @@ const PLAYBACK_RATES = [1, 1.5, 2];
 const CANDIDATE_THRESHOLD = 0.05;
 const CANDIDATE_LIMIT = 5;
 
-let recording = null; // 録音中だけ { abort } を持つ
-let running = false;
-let selectedRate = 1;
+// 1曲ずつの試験と、まとめて比較（transcribe-batch.js）で共有する状態。同時には動かさない
+export const session = {
+  running: false,
+  recording: null, // 録音中だけ { abort } を持つ
+  rate: 1,
+};
 
 /** SubtitleFingerprintService::normalizeForFingerprint と同じ正規化 */
 export function normalizeForFingerprint(text) {
@@ -58,7 +61,7 @@ function blobToBase64(blob) {
 }
 
 /** 動画の [start, end] 秒を再生しながら録音する */
-function recordRange(video, start, end, rate, onProgress) {
+export function recordRange(video, start, end, rate, onProgress) {
   return new Promise((resolve, reject) => {
     const videoId = getVideoId();
     const destination = state.audioContext.createMediaStreamDestination();
@@ -75,7 +78,7 @@ function recordRange(video, start, end, rate, onProgress) {
     const finish = (error) => {
       if (done) return;
       done = true;
-      recording = null;
+      session.recording = null;
       clearTimeout(deadline);
       for (const [type, handler] of Object.entries(handlers)) video.removeEventListener(type, handler);
       video.pause();
@@ -123,7 +126,7 @@ function recordRange(video, start, end, rate, onProgress) {
       () => finish(new Error('時間内に録音が終わりませんでした（読み込みが遅い可能性があります）')),
       ((end - start) / rate + 60) * 1000
     );
-    recording = { abort: () => finish(new Error('録音を中止しました')) };
+    session.recording = { abort: () => finish(new Error('録音を中止しました')) };
 
     const begin = () => {
       if (done) return;
@@ -138,7 +141,7 @@ function recordRange(video, start, end, rate, onProgress) {
   });
 }
 
-async function transcribe(blob) {
+export async function transcribe(blob) {
   const response = await chrome.runtime.sendMessage({
     type: 'TRANSCRIBE_LOCAL',
     audio: await blobToBase64(blob),
@@ -148,20 +151,23 @@ async function transcribe(blob) {
   return response.text;
 }
 
-async function loadCaptionText(videoId, sec) {
+export async function loadCaptionSegments(videoId) {
   try {
     const { tracks, direct } = await getCaptionTracks(videoId);
-    if (!tracks.length) return { text: '', note: 'この動画に字幕はありません' };
+    if (!tracks.length) return { segments: [], note: 'この動画に字幕はありません' };
     const track = pickPreferredCaptionTrack(tracks);
-    const segments = await fetchSubtitleSegments(track, videoId, direct);
-    const text = extractSubtitleWindow(segments || [], sec).replace(/\s+/g, ' ').trim();
-    return { text, note: text ? '' : 'この区間に字幕はありません' };
+    return { segments: await fetchSubtitleSegments(track, videoId, direct) || [], note: '' };
   } catch (error) {
-    return { text: '', note: '字幕を取得できませんでした: ' + error.message };
+    return { segments: [], note: '字幕を取得できませんでした: ' + error.message };
   }
 }
 
-/** 文字起こしの文字で曲名候補を引く。失敗しても文字起こしの結果は見せたいので、例外にせず note で返す */
+export function captionTextAt({ segments, note }, sec) {
+  const text = extractSubtitleWindow(segments, sec).replace(/\s+/g, ' ').trim();
+  return { text, note: text ? '' : (note || 'この区間に字幕はありません') };
+}
+
+/** 文字起こしの文字で曲名候補を引く。失敗しても文字起こしの結果は見せたいので、例外にせず failed と note で返す */
 export async function fetchCandidates(text) {
   try {
     if (!state.ycsServerUrl) await loadYcsApiSettings();
@@ -172,13 +178,13 @@ export async function fetchCandidates(text) {
     });
     const data = await response.json().catch(() => ({}));
     if (response.status === 422 && data.errors?.duration_sec) {
-      return { candidates: [], note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
+      return { candidates: [], failed: true, note: `サーバーが${WINDOW_DURATION_SEC}秒の照合に対応していません（デプロイ前の可能性があります）` };
     }
-    if (!response.ok) return { candidates: [], note: `候補を取得できませんでした (${response.status})` };
+    if (!response.ok) return { candidates: [], failed: true, note: `候補を取得できませんでした (${response.status})` };
     const candidates = (data.candidates || []).slice(0, CANDIDATE_LIMIT);
-    return { candidates, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
+    return { candidates, failed: false, note: candidates.length ? '' : (data.message || '候補はありませんでした') };
   } catch (error) {
-    return { candidates: [], note: '候補を取得できませんでした: ' + error.message };
+    return { candidates: [], failed: true, note: '候補を取得できませんでした: ' + error.message };
   }
 }
 
@@ -189,7 +195,8 @@ function candidatesText(candidates) {
   }).join('\n');
 }
 
-function showPanel(bodyHtml) {
+/** onClose を渡すと、閉じる（中止）ボタンの動作を差し替える */
+export function showPanel(bodyHtml, { onClose } = {}) {
   let panel = document.getElementById(PANEL_ID);
   if (!panel) {
     panel = document.createElement('div');
@@ -204,15 +211,17 @@ function showPanel(bodyHtml) {
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
       <strong style="flex:1;">文字起こし（試験）</strong>
       <label>次回の録音速度 <select data-role="rate">${PLAYBACK_RATES.map(r =>
-        `<option value="${r}" ${r === selectedRate ? 'selected' : ''}>${r}倍</option>`).join('')}</select></label>
-      <button type="button" data-role="close">${running ? '中止' : '閉じる'}</button>
+        `<option value="${r}" ${r === session.rate ? 'selected' : ''}>${r}倍</option>`).join('')}</select></label>
+      <button type="button" data-role="close">${session.running ? '中止' : '閉じる'}</button>
     </div>
     <div data-role="body">${bodyHtml}</div>`;
-  panel.querySelector('[data-role="rate"]').addEventListener('change', (e) => { selectedRate = Number(e.target.value); });
+  panel.querySelector('[data-role="rate"]').addEventListener('change', (e) => { session.rate = Number(e.target.value); });
   panel.querySelector('[data-role="close"]').addEventListener('click', () => {
-    if (recording) recording.abort();
-    else if (!running) panel.remove();
+    if (session.running && onClose) onClose();
+    else if (session.recording) session.recording.abort();
+    else if (!session.running) panel.remove();
   });
+  return panel;
 }
 
 function textBlock(title, text, note = '') {
@@ -220,58 +229,71 @@ function textBlock(title, text, note = '') {
     <div style="white-space:pre-wrap;user-select:text;background:#111;padding:6px;border-radius:4px;">${escapeHtml(text || note || '（文字なし）')}</div></div>`;
 }
 
-export async function runTranscribeTrial(marker) {
-  if (running) return;
-  if (state.isScanning || state.backgroundScanVideoId) {
-    showPanel('音量スキャン中は使えません。スキャンの完了後に押してください');
-    return;
-  }
-  const video = state.videoElement;
-  const videoId = getVideoId();
-  if (!video || !videoId) return;
-  if (isAdShowing()) {
-    showPanel('広告の再生中は使えません。広告の後にもう一度押してください');
-    return;
-  }
+/** 今は録音を始められない理由。始められるなら空文字 */
+export function busyReason() {
+  if (state.isScanning || state.backgroundScanVideoId) return '音量スキャン中は使えません。スキャンの完了後に押してください';
+  if (isAdShowing()) return '広告の再生中は使えません。広告の後にもう一度押してください';
+  return '';
+}
 
-  running = true;
-  const sec = Math.floor(marker.time);
-  const rate = selectedRate;
+/** スピーカーを無音にして録音できる状態で fn を実行し、終わったら再生位置・速度・音量を元に戻す */
+export async function withSilentCapture(video, videoId, fn) {
   const before = {
     time: video.currentTime, rate: video.playbackRate, muted: video.muted, volume: video.volume, paused: video.paused,
   };
+  if (!initAudioAnalysis() || !state.mediaElementSource) {
+    throw new Error('音声を取り込めませんでした。ページを再読み込みしてからもう一度押してください');
+  }
+  if (state.audioContext.state === 'suspended') await state.audioContext.resume();
+  try {
+    setAudioGain(true);
+    return await fn();
+  } finally {
+    video.playbackRate = before.rate;
+    video.muted = before.muted;
+    video.volume = before.volume;
+    setAudioGain(false);
+    if (getVideoId() === videoId) {
+      video.currentTime = before.time;
+      if (!before.paused) video.play().catch(() => {});
+    }
+  }
+}
+
+/** マーカー位置の照合範囲を録音する。withSilentCapture の中で呼ぶこと */
+export function recordMarker(video, sec, rate, onProgress) {
+  // 動画側の音量・ミュートは録音にも効くため、スピーカーは gain で無音にして動画側は最大にする
+  video.muted = false;
+  video.volume = 1;
+  const start = Math.max(0, sec - WINDOW_LEAD_SEC);
+  // 末尾まで再生し切ると次の動画の自動再生が始まるため、少し手前で止める
+  const end = Math.min(sec + WINDOW_DURATION_SEC, (video.duration || Infinity) - 0.5);
+  const total = Math.round(end - start);
+  return recordRange(video, start, end, rate, elapsed => onProgress(elapsed, total));
+}
+
+export async function runTranscribeTrial(marker) {
+  if (session.running) return;
+  const video = state.videoElement;
+  const videoId = getVideoId();
+  if (!video || !videoId) return;
+  const reason = busyReason();
+  if (reason) {
+    showPanel(reason);
+    return;
+  }
+
+  session.running = true;
+  const sec = Math.floor(marker.time);
+  const rate = session.rate;
   let html;
 
   try {
     showPanel('録音の準備をしています…');
-    if (!initAudioAnalysis() || !state.mediaElementSource) {
-      throw new Error('音声を取り込めませんでした。ページを再読み込みしてからもう一度押してください');
-    }
-    if (state.audioContext.state === 'suspended') await state.audioContext.resume();
-
-    let blob;
-    try {
-      // 動画側の音量・ミュートは録音にも効くため、スピーカーは gain で無音にして動画側は最大にする
-      setAudioGain(true);
-      video.muted = false;
-      video.volume = 1;
-      const start = Math.max(0, sec - WINDOW_LEAD_SEC);
-      const end = Math.min(sec + WINDOW_DURATION_SEC, video.duration || Infinity);
-      const total = Math.round(end - start);
-      blob = await recordRange(video, start, end, rate, (elapsed) => {
-        const body = document.querySelector(`#${PANEL_ID} [data-role="body"]`);
-        if (body) body.textContent = `録音中… ${elapsed} / ${total}秒（${rate}倍・スピーカーは無音）`;
-      });
-    } finally {
-      video.playbackRate = before.rate;
-      video.muted = before.muted;
-      video.volume = before.volume;
-      setAudioGain(false);
-      if (getVideoId() === videoId) {
-        video.currentTime = before.time;
-        if (!before.paused) video.play().catch(() => {});
-      }
-    }
+    const blob = await withSilentCapture(video, videoId, () => recordMarker(video, sec, rate, (elapsed, total) => {
+      const body = document.querySelector(`#${PANEL_ID} [data-role="body"]`);
+      if (body) body.textContent = `録音中… ${elapsed} / ${total}秒（${rate}倍・スピーカーは無音）`;
+    }));
 
     showPanel('文字起こし中…');
     const startedAt = performance.now();
@@ -283,7 +305,7 @@ export async function runTranscribeTrial(marker) {
 
     showPanel('YouTubeの字幕を取得しています…');
     const caption = getVideoId() === videoId
-      ? await loadCaptionText(videoId, sec)
+      ? captionTextAt(await loadCaptionSegments(videoId), sec)
       : { text: '', note: '動画が切り替わったため取得していません' };
 
     const similarity = caption.text ? trigramSimilarity(text, caption.text).toFixed(3) : '—';
@@ -296,7 +318,7 @@ export async function runTranscribeTrial(marker) {
     console.warn('[YCS] 文字起こし（試験）エラー:', error);
     html = `<span style="color:#f99;">${escapeHtml(error.message)}</span>`;
   } finally {
-    running = false;
+    session.running = false;
   }
   showPanel(html);
 }

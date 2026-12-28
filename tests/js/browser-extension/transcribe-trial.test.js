@@ -67,6 +67,6 @@ describe('fetchCandidates', () => {
 
   it('通信に失敗しても例外にしない', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('offline'));
-    expect(await fetchCandidates('歌詞')).toEqual({ candidates: [], note: '候補を取得できませんでした: offline' });
+    expect(await fetchCandidates('歌詞')).toEqual({ candidates: [], failed: true, note: '候補を取得できませんでした: offline' });
   });
 });
