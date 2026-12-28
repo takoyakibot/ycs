@@ -1397,12 +1397,16 @@
     return fetchTimedText(videoId, track.languageCode);
   }
 
-  function extractSubtitleWindow(segments, sec, windowSec = 60) {
-    const halfWindow = windowSec / 2;
-    const start = sec - halfWindow;
-    const end = sec + halfWindow;
+  // サーバーの照合データと同じ窓（SubtitleFingerprintService の WINDOW_LEAD_SEC / WINDOW_DURATION_SEC）。
+  // ずれると同じ曲でも類似度が下がるため、変更するときは必ず両方そろえること
+  const WINDOW_LEAD_SEC = 1;
+  const WINDOW_DURATION_SEC = 60;
+
+  function extractSubtitleWindow(segments, sec) {
+    const start = Math.max(0, sec - WINDOW_LEAD_SEC);
+    const end = sec + WINDOW_DURATION_SEC;
     return segments
-      .filter(s => s.start >= start && s.start < end)
+      .filter(s => s.start + s.duration > start && s.start < end)
       .map(s => s.text)
       .join(' ');
   }
