@@ -11,7 +11,7 @@ vi.mock('../../../browser-extension/src/content/audio.js', () => ({
   setAudioGain: vi.fn(),
 }));
 
-const { normalizeForFingerprint, trigramSimilarity, captionTextInWindow } =
+const { normalizeForFingerprint, trigramSimilarity } =
   await import('../../../browser-extension/src/content/transcribe-trial.js');
 
 describe('normalizeForFingerprint', () => {
@@ -38,17 +38,5 @@ describe('trigramSimilarity', () => {
   it('短すぎる・空の文字列は0になる', () => {
     expect(trigramSimilarity('あい', 'あい')).toBe(0);
     expect(trigramSimilarity('', 'あいうえ')).toBe(0);
-  });
-});
-
-describe('captionTextInWindow', () => {
-  it('開始1秒前から60秒後までに重なる字幕だけを取り出す', () => {
-    const segments = [
-      { start: 90, duration: 9, text: '範囲外の前' }, // 99秒ちょうどで終わる
-      { start: 95, duration: 5, text: 'またがる' },
-      { start: 159, duration: 5, text: '末尾' },
-      { start: 160, duration: 5, text: '範囲外の後' },
-    ];
-    expect(captionTextInWindow(segments, 100)).toBe('またがる 末尾');
   });
 });

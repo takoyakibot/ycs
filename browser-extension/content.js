@@ -705,6 +705,20 @@
     return fetchTimedText(videoId, track.languageCode);
   }
 
+  // サーバーの照合データと同じ窓（SubtitleFingerprintService の WINDOW_LEAD_SEC / WINDOW_DURATION_SEC）。
+  // ずれると同じ曲でも類似度が下がるため、変更するときは必ず両方そろえること
+  const WINDOW_LEAD_SEC = 1;
+  const WINDOW_DURATION_SEC = 120;
+
+  function extractSubtitleWindow(segments, sec) {
+    const start = Math.max(0, sec - WINDOW_LEAD_SEC);
+    const end = sec + WINDOW_DURATION_SEC;
+    return segments
+      .filter(s => s.start + s.duration > start && s.start < end)
+      .map(s => s.text)
+      .join(' ');
+  }
+
   const subtitleSentCache = new Set();
   const subtitleSendInFlight = new Map();
 
@@ -4711,16 +4725,12 @@
   }
 
   /**
-   * 【管理者版のみ・試験機能】曲頭60秒を録音し、ローカルの whisper.cpp サーバーで文字起こしする
+   * 【管理者版のみ・試験機能】曲頭（字幕照合と同じ120秒）を録音し、ローカルの whisper.cpp サーバーで文字起こしする
    *
    * 字幕のない動画でも字幕照合を使えるかを見極めるためのもの。結果は画面に表示するだけで、
    * YCSサーバーには送らず、音声も保存しない。
    * サーバーの起動は scripts/whisper-server.sh、通信は background.js（TRANSCRIBE_LOCAL）が行う。
    */
-
-  // 照合用フィンガープリントの窓（SubtitleFingerprintService の WINDOW_LEAD_SEC / WINDOW_DURATION_SEC）と揃える
-  const WINDOW_LEAD_SEC = 1;
-  const WINDOW_DURATION_SEC = 60;
 
   const PANEL_ID = 'ycs-transcribe-trial';
   const PLAYBACK_RATES = [1, 1.5, 2];
@@ -4751,18 +4761,6 @@
     let common = 0;
     for (const t of a) if (b.has(t)) common++;
     return common / (a.size + b.size - common);
-  }
-
-  /** SubtitleFingerprintService::extractSubtitleWindow と同じ範囲の字幕を取り出す */
-  function captionTextInWindow(segments, sec) {
-    const start = Math.max(0, sec - WINDOW_LEAD_SEC);
-    const end = sec + WINDOW_DURATION_SEC;
-    return segments
-      .filter(s => s.start + s.duration > start && s.start < end)
-      .map(s => s.text)
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
   }
 
   function blobToBase64(blob) {
@@ -4871,7 +4869,7 @@
       if (!tracks.length) return { text: '', note: 'この動画に字幕はありません' };
       const track = pickPreferredCaptionTrack(tracks);
       const segments = await fetchSubtitleSegments(track, videoId, direct);
-      const text = captionTextInWindow(segments || [], sec);
+      const text = extractSubtitleWindow(segments || [], sec).replace(/\s+/g, ' ').trim();
       return { text, note: text ? '' : 'この区間に字幕はありません' };
     } catch (error) {
       return { text: '', note: '字幕を取得できませんでした: ' + error.message };
@@ -4992,7 +4990,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'vdg-ts-suggest-btn';
-      btn.title = 'ここから60秒を録音し、このPCで文字起こしする（試験）';
+      btn.title = `ここから${WINDOW_DURATION_SEC}秒を録音し、このPCで文字起こしする（試験）`;
       btn.tabIndex = -1;
       btn.textContent = '文字';
       btn.addEventListener('click', (e) => {
