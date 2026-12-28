@@ -19,6 +19,28 @@ class SubtitleApiController extends Controller
 {
     use ManageAccessControl;
 
+    /**
+     * 「字幕なし」と記録した動画を、再び一括取得の対象に戻すまでの日数（#1074）
+     *
+     * 自動字幕は配信後しばらくして付くため、公開から間もない動画は短い間隔で確認し直す。
+     * 古い動画も、取得の失敗による誤判定から回復できるよう、長い間隔で確認する。
+     */
+    private const RECENT_VIDEO_DAYS = 30;
+
+    private const RECHECK_DAYS_RECENT = 3;
+
+    private const RECHECK_DAYS_DEFAULT = 30;
+
+    /** 一括取得の対象として1回に返す件数の上限 */
+    private const SUBTITLE_TARGETS_LIMIT = 500;
+
+    /**
+     * そのうち再確認に使う件数の上限
+     *
+     * 字幕のない動画は増え続けるため、再確認だけで毎回の一括取得が長引かないように抑える。
+     */
+    private const RECHECK_TARGETS_LIMIT = 50;
+
     public function __construct(
         private SubtitleFingerprintService $fingerprintService,
         private SubtitleMatchingService $matchingService,
@@ -140,17 +162,43 @@ class SubtitleApiController extends Controller
      * 字幕未取得アーカイブの一覧を取得（Chrome拡張の一括取得スキャン用）
      *
      * アクセス可能なチャンネルの表示中アーカイブのうち、
-     * 表示中のタイムスタンプがあり字幕が未保存のものを返す
+     * 表示中のタイムスタンプがあり字幕が未保存のものを返す。
+     * 「字幕なし」と記録された動画は、一定期間が過ぎるまで除外し、
+     * その後は件数を絞って末尾に加える
      */
     public function subtitleTargets(Request $request)
     {
-        $targets = $this->accessibleDisplayedArchives($request->user())
+        $base = $this->accessibleDisplayedArchives($request->user())
             ->whereHas('tsItemsDisplay')
-            ->whereNotIn('video_id', VideoSubtitle::query()->select('video_id'))
+            ->whereNotIn('video_id', VideoSubtitle::query()->select('video_id'));
+
+        // 未確認の動画を優先し、再確認は残りの枠で行う
+        $targets = (clone $base)
             ->whereNull('subtitles_unavailable_at')
             ->orderByDesc('published_at')
-            ->limit(500)
+            ->limit(self::SUBTITLE_TARGETS_LIMIT)
             ->get(['video_id', 'title']);
+
+        $recheckLimit = min(self::RECHECK_TARGETS_LIMIT, self::SUBTITLE_TARGETS_LIMIT - $targets->count());
+        if ($recheckLimit > 0) {
+            $recentSince = now()->subDays(self::RECENT_VIDEO_DAYS)->toDateString();
+
+            // 字幕が後から付きやすい最近の動画を先に、残りは最後の確認が古い順に回す
+            $rechecks = (clone $base)
+                ->where(function ($q) use ($recentSince) {
+                    $q->where('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_DEFAULT))
+                        ->orWhere(function ($q) use ($recentSince) {
+                            $q->where('published_at', '>=', $recentSince)
+                                ->where('subtitles_unavailable_at', '<=', now()->subDays(self::RECHECK_DAYS_RECENT));
+                        });
+                })
+                ->orderByRaw('CASE WHEN published_at >= ? THEN 0 ELSE 1 END', [$recentSince])
+                ->orderBy('subtitles_unavailable_at')
+                ->limit($recheckLimit)
+                ->get(['video_id', 'title']);
+
+            $targets = $targets->concat($rechecks);
+        }
 
         return $this->targetsResponse($targets);
     }
@@ -158,7 +206,7 @@ class SubtitleApiController extends Controller
     /**
      * 字幕が存在しないことを記録（Chrome拡張から報告）
      *
-     * 字幕一括取得スキャンの対象から除外するためのフラグ。
+     * 字幕一括取得スキャンの対象から一定期間除外するためのフラグ。
      * 後から字幕が付いた場合はstore()で自動的にクリアされる
      */
     public function markSubtitlesUnavailable(Request $request)
