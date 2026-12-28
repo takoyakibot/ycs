@@ -13,11 +13,14 @@
  *   --extension-id <id>        既定: 環境変数 CWS_EXTENSION_ID、無ければ一般版の ID
  *   --publisher-id <id>        既定: 環境変数 CWS_PUBLISHER_ID、無ければ一般版のパブリッシャー ID
  *
- * 認証: 環境変数 CWS_SERVICE_ACCOUNT_KEY にサービスアカウントの JSON 鍵のパス（リポジトリ外に置く）。
+ * 認証: サービスアカウントの JSON 鍵（リポジトリ外に置く）。既定は ~/.config/cws/service-account.json、
+ *       環境変数 CWS_SERVICE_ACCOUNT_KEY で別のパスを指定できる。
  * 鍵・アクセストークンは表示しない。
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { resolve } from 'node:path';
 import {
     CliError,
@@ -38,12 +41,14 @@ import {
 const POLL_INTERVAL_MS = 5000;
 const POLL_MAX_TRIES = 60;
 
+const DEFAULT_KEY_PATH = join(homedir(), '.config', 'cws', 'service-account.json');
+
 function usage() {
     console.error(
         [
             '使い方: cws-publish.mjs <status|upload <zip>|publish [--staged]|cancel> [--dry-run]',
             '        [--extension-id <id>] [--publisher-id <id>]',
-            '認証: CWS_SERVICE_ACCOUNT_KEY=<サービスアカウントJSON鍵のパス>',
+            '認証: ~/.config/cws/service-account.json（CWS_SERVICE_ACCOUNT_KEY=<パス> で上書き）',
         ].join('\n'),
     );
 }
@@ -54,16 +59,16 @@ function printRequest({ method, url }, extra = {}) {
 }
 
 async function getAccessToken() {
-    const keyPath = process.env.CWS_SERVICE_ACCOUNT_KEY;
-    if (!keyPath) {
-        throw new CliError('環境変数 CWS_SERVICE_ACCOUNT_KEY にサービスアカウントの JSON 鍵のパスを設定してください');
-    }
+    const keyPath = process.env.CWS_SERVICE_ACCOUNT_KEY || DEFAULT_KEY_PATH;
     let key;
     try {
         key = JSON.parse(readFileSync(keyPath, 'utf8'));
     } catch (e) {
         // 鍵の中身を出さないよう、メッセージはパスと例外の種類だけにする
-        throw new CliError(`サービスアカウント鍵を読めません: ${keyPath}（${e.code || e.name}）`);
+        throw new CliError(
+            `サービスアカウント鍵を読めません: ${keyPath}（${e.code || e.name}）\n` +
+                '鍵の用意のしかたは SKILL.md の「API のセットアップ」を参照',
+        );
     }
     const jwt = buildServiceAccountJwt(key);
     const res = await fetch(TOKEN_URL, {
