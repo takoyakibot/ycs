@@ -12,7 +12,7 @@ import {
 } from './timestamp-editor.js';
 import { autoDetectSongStarts, loadChatForHeatmap } from './auto-detect.js';
 import { copyTimestamps, importTimestamps, saveMarkersToStorage, loadMarkersFromStorage } from './timestamp-io.js';
-import { closeLyricsPastePopup, closeSongCandidatePopup, isLyricsPastePopupOpen, isSongCandidatePopupOpen } from './song-candidates.js';
+import { closeLyricsPastePopup, closeSongCandidatePopup, isLyricsPastePopupOpen, isSongCandidatePopupOpen, handleSongCandidateKeydown } from './song-candidates.js';
 
 function graphElementId() {
   return IS_GENERAL_EDITION ? 'volume-dynamics-graph-general' : 'volume-dynamics-graph';
@@ -1138,6 +1138,7 @@ export function setupVolumeGraphEvents() {
 
     // ポップアップが開いている間は、ポップアップ側のキー処理を優先する
     if (isTextInput && (isLyricsPastePopupOpen() || isSongCandidatePopupOpen())) return;
+    if (!isTextInput && handleSongCandidateKeydown(e)) return;
 
     // 曲名入力中のEnter/Escは入力状態を終了して選択状態に戻す
     if (isTextInput && (e.key === 'Enter' || e.key === 'Escape')) {
