@@ -1,5 +1,5 @@
 /**
- * 【管理者版のみ】文字起こし結果の後処理: 空耳の定型文の除去と、歌詞での検索（#1082）
+ * 【管理者版のみ】文字起こしの空耳の定型文の除去と、歌詞（文字起こし・字幕）での検索（#1082）
  */
 
 // Whisper が前奏や無音で出力する、実際には歌われていない定型文。
@@ -28,6 +28,7 @@ export function removePhantoms(text) {
 /** 中ほどの歌詞から曲名を調べるGoogle検索のURL */
 export function lyricsSearchUrl(text) {
   const lyrics = removePhantoms(text).text
+    .replace(/[[［][^[\]［］]{0,20}[\]］]/gu, ' ') // 字幕の「[音楽]」など
     .replace(/(\S{1,10}?)(?:\s*\1){2,}/gu, '$1') // 「ま ま ま …」のような連続
     .replace(/\s+/gu, ' ')
     .trim();
