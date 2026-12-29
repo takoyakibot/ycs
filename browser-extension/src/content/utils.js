@@ -7,6 +7,7 @@ import {
   DEFAULT_GRAPH_HEIGHT_STEP_PX,
   GRAPH_BASE_HEIGHT_RANGE,
   GRAPH_HEIGHT_STEP_RANGE,
+  VIDEO_DURATION_CHANGED_EVENT,
 } from './config.js';
 
 export function calcGraphResolution(duration) {
@@ -279,7 +280,12 @@ export function updateVideoDuration() {
   if (!state.videoElement) return;
   // 広告のdurationを実動画の長さとして採用しない（#607）
   if (isAdShowing()) return;
+  const previousDuration = state.videoDuration;
   state.videoDuration = state.videoElement.duration || 0;
+  // マーカーや絵文字・拍手の棒の位置は動画の長さで決まるため、変わったら描き直す（#1094）
+  if (state.videoDuration && state.videoDuration !== previousDuration) {
+    window.dispatchEvent(new CustomEvent(VIDEO_DURATION_CHANGED_EVENT));
+  }
 
   if (!state.volumeGraphContainer) return;
   const endTime = state.volumeGraphContainer.querySelector('#vdg-end-time');

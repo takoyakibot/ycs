@@ -661,6 +661,7 @@ export async function loadChatForHeatmap() {
       if (chatHeatmapEpoch !== myEpoch) return;
       const bucketSec = CHAT_ONLY_CONFIG.BUCKET_SEC;
       state.chatHeatmapBuckets = buildChatBuckets(chats, state.videoDuration, bucketSec, extraPatterns);
+      state.chatHeatmapDuration = state.videoDuration;
       drawVolumeGraph();
     }
     state.chatHeatmapLoaded = true;
@@ -685,11 +686,22 @@ export function handleChatsSaved(event) {
   loadChatForHeatmap();
 }
 
+/**
+ * 絵文字・拍手の棒が、今の動画の長さと違う長さで作られているか（#1094）。
+ * 動画を移った直後は video 要素が前の動画の長さを返すことがあり、その長さで作った棒は位置がずれる。
+ */
+export function isChatHeatmapStale() {
+  return state.chatHeatmapBuckets.length > 0
+    && state.videoDuration > 0
+    && Math.abs(state.chatHeatmapDuration - state.videoDuration) > 1;
+}
+
 export function resetChatHeatmap() {
   chatHeatmapEpoch++;
   chatHeatmapLoading = false;
   state.chatHeatmapBuckets = [];
   state.chatHeatmapLoaded = false;
+  state.chatHeatmapDuration = 0;
 }
 
 export function showTsEditorNotice(text, isWarning = false) {

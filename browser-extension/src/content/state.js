@@ -62,6 +62,7 @@ const state = {
   // Chat heatmap
   chatHeatmapBuckets: [],
   chatHeatmapLoaded: false,
+  chatHeatmapDuration: 0,
 
   // Subtitle
   currentSubtitles: [],

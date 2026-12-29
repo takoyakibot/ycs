@@ -80,6 +80,8 @@ export const CHAT_MAX_AGE_DAYS = 30;
 export const CHAT_FETCH_VERSION = 2;
 // チャットを IndexedDB に保存し終えたときに window へ発火するイベント（detail: { videoId }）
 export const CHATS_SAVED_EVENT = 'ycs:chats-saved';
+// 動画の長さ（state.videoDuration）が変わったときに window へ発火するイベント
+export const VIDEO_DURATION_CHANGED_EVENT = 'ycs:video-duration-changed';
 
 export const HIGHLIGHT_DB_NAME = 'YCSHighlightDB';
 export const HIGHLIGHT_DB_VERSION = 1;
