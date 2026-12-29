@@ -1,5 +1,5 @@
 import state from './state.js';
-import { CHAT_DB_NAME, CHAT_DB_VERSION, CHAT_STORE_NAME, CHAT_MAX_AGE_DAYS, CHATS_SAVED_EVENT } from './config.js';
+import { CHAT_DB_NAME, CHAT_DB_VERSION, CHAT_STORE_NAME, CHAT_MAX_AGE_DAYS, CHAT_FETCH_VERSION, CHATS_SAVED_EVENT } from './config.js';
 import { getVideoId, escapeHtml, formatTimestampMsec } from './utils.js';
 import { updateTriggerButtonState } from './ui.js';
 import { hideSubtitlePanel, isSubtitlePanelVisible } from './subtitle-panel.js';
@@ -326,6 +326,11 @@ export function initChatDB() {
   });
 }
 
+/** 今の取得方法で保存したチャットか（それ以外は使わずに取り直す） */
+export function isCurrentChatRecord(record) {
+  return record?.fetchVersion === CHAT_FETCH_VERSION;
+}
+
 export async function loadChatDataForVideo(videoId) {
   const statusEl = chatSearchPanel?.querySelector('#csp-status');
 
@@ -339,7 +344,7 @@ export async function loadChatDataForVideo(videoId) {
 
     return new Promise((resolve) => {
       request.onsuccess = () => {
-        const chats = request.result || [];
+        const chats = (request.result || []).filter(isCurrentChatRecord);
         if (statusEl) {
           statusEl.textContent = chats.length > 0
             ? `${chats.length}件のチャットを読み込み済み`
@@ -456,8 +461,7 @@ export async function fetchAllChatReplays(initialContinuation, onProgress) {
     }
     if (onProgress) onProgress(chats.length);
 
-    const response = await fetchChatReplayPage(continuation);
-    if (!response) break;
+    const response = await fetchChatReplayPageWithRetry(continuation);
 
     const newChats = parseChatResponse(response);
     chats.push(...newChats);
@@ -470,6 +474,16 @@ export async function fetchAllChatReplays(initialContinuation, onProgress) {
   }
 
   return chats;
+}
+
+// 途中のページで失敗したまま終えると、欠けたチャットが取得済みとして保存される。やり直しても駄目ならエラーにする
+async function fetchChatReplayPageWithRetry(continuation, retries = 2) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchChatReplayPage(continuation);
+    if (response) return response;
+    if (attempt >= retries) throw new Error('チャットを最後まで取得できませんでした');
+    await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
 }
 
 async function fetchChatReplayPage(continuation) {
@@ -627,7 +641,8 @@ export async function saveChatsToDB(videoId, chats) {
       id: `${videoId}_${chat.timestamp}_${i}`,
       videoId,
       ...chat,
-      savedAt
+      savedAt,
+      fetchVersion: CHAT_FETCH_VERSION
     };
     store.put(record);
   }

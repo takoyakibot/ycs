@@ -9,7 +9,7 @@ import { loadYcsApiSettings, missingTokenMessage } from './api.js';
 import { updateTriggerButtonState } from './ui.js';
 import { hideChatSearchPanel, isChatSearchPanelVisible } from './chat-search.js';
 import { hideSubtitlePanel, isSubtitlePanelVisible } from './subtitle-panel.js';
-import { initChatDB, loadChatDataForVideo } from './chat-search.js';
+import { initChatDB, loadChatDataForVideo, isCurrentChatRecord } from './chat-search.js';
 
 let highlightPanel = null;
 let highlightPanelVisible = false;
@@ -329,8 +329,8 @@ function updateHighlightDataStatus() {
       const chatDB = await initChatDB();
       const count = await new Promise((resolve, reject) => {
         const tx = chatDB.transaction([CHAT_STORE_NAME], 'readonly');
-        const req = tx.objectStore(CHAT_STORE_NAME).index('videoId').count(videoId);
-        req.onsuccess = () => resolve(req.result || 0);
+        const req = tx.objectStore(CHAT_STORE_NAME).index('videoId').getAll(videoId);
+        req.onsuccess = () => resolve((req.result || []).filter(isCurrentChatRecord).length);
         req.onerror = () => reject(req.error);
       });
       if (count > 0) {

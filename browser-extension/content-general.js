@@ -144,6 +144,9 @@
   const CHAT_DB_VERSION = 1;
   const CHAT_STORE_NAME = 'chats';
   const CHAT_MAX_AGE_DAYS = 30;
+  // 保存したチャットの取得方法の版。印のない・古い版のデータは、別の動画のチャット（0be733f で修正）や
+  // 途中で欠けたチャットの可能性があるため使わず、取り直す。取得の誤りを直したときは上げること
+  const CHAT_FETCH_VERSION = 2;
   // チャットを IndexedDB に保存し終えたときに window へ発火するイベント（detail: { videoId }）
   const CHATS_SAVED_EVENT = 'ycs:chats-saved';
 
@@ -587,6 +590,11 @@
     });
   }
 
+  /** 今の取得方法で保存したチャットか（それ以外は使わずに取り直す） */
+  function isCurrentChatRecord(record) {
+    return record?.fetchVersion === CHAT_FETCH_VERSION;
+  }
+
   async function loadChatDataForVideo(videoId) {
 
     try {
@@ -599,7 +607,7 @@
 
       return new Promise((resolve) => {
         request.onsuccess = () => {
-          const chats = request.result || [];
+          const chats = (request.result || []).filter(isCurrentChatRecord);
           resolve(chats);
         };
         request.onerror = () => {
@@ -647,8 +655,7 @@
       iterations++;
       if (onProgress) onProgress(chats.length);
 
-      const response = await fetchChatReplayPage(continuation);
-      if (!response) break;
+      const response = await fetchChatReplayPageWithRetry(continuation);
 
       const newChats = parseChatResponse(response);
       chats.push(...newChats);
@@ -661,6 +668,16 @@
     }
 
     return chats;
+  }
+
+  // 途中のページで失敗したまま終えると、欠けたチャットが取得済みとして保存される。やり直しても駄目ならエラーにする
+  async function fetchChatReplayPageWithRetry(continuation, retries = 2) {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetchChatReplayPage(continuation);
+      if (response) return response;
+      if (attempt >= retries) throw new Error('チャットを最後まで取得できませんでした');
+      await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
   }
 
   async function fetchChatReplayPage(continuation) {
@@ -818,7 +835,8 @@
         id: `${videoId}_${chat.timestamp}_${i}`,
         videoId,
         ...chat,
-        savedAt
+        savedAt,
+        fetchVersion: CHAT_FETCH_VERSION
       };
       store.put(record);
     }

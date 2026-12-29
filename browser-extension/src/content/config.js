@@ -75,6 +75,9 @@ export const CHAT_DB_NAME = 'YCSChatDB';
 export const CHAT_DB_VERSION = 1;
 export const CHAT_STORE_NAME = 'chats';
 export const CHAT_MAX_AGE_DAYS = 30;
+// 保存したチャットの取得方法の版。印のない・古い版のデータは、別の動画のチャット（0be733f で修正）や
+// 途中で欠けたチャットの可能性があるため使わず、取り直す。取得の誤りを直したときは上げること
+export const CHAT_FETCH_VERSION = 2;
 // チャットを IndexedDB に保存し終えたときに window へ発火するイベント（detail: { videoId }）
 export const CHATS_SAVED_EVENT = 'ycs:chats-saved';
 
