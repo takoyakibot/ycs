@@ -10,6 +10,8 @@ use App\Models\TsItem;
 use App\Models\User;
 use App\Services\SubtitleFingerprintService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -53,7 +55,7 @@ class AudioTranscriptionApiTest extends TestCase
 
     private function createAttempt(array $overrides = []): AudioTranscription
     {
-        return AudioTranscription::create($this->payload($overrides));
+        return AudioTranscription::create($this->payload($overrides + ['user_id' => $this->user->id]));
     }
 
     /** 別の動画で歌われた曲の照合データを作る */
@@ -162,14 +164,35 @@ class AudioTranscriptionApiTest extends TestCase
         $this->assertNotNull($elsewhere->fresh()->selected_at);
     }
 
-    public function test_other_channels_admin_is_forbidden(): void
+    public function test_attempts_and_selections_are_separated_by_user(): void
     {
-        $attempt = $this->createAttempt();
-        Sanctum::actingAs(User::factory()->create(['email_verified_at' => now(), 'role' => User::ROLE_ADMIN]));
+        $mine = $this->createAttempt(['selected_at' => now()]);
+        // 動画のチャンネルを登録したのは $this->user だが、ほかの人も自分の結果を保存できる
+        $other = User::factory()->create(['email_verified_at' => now(), 'role' => User::ROLE_USER]);
+        Sanctum::actingAs($other);
+        $url = '/api/extension/transcriptions?video_id='.self::VIDEO_ID;
 
-        $this->postJson('/api/extension/transcriptions', $this->payload())->assertForbidden();
-        $this->getJson('/api/extension/transcriptions?video_id='.self::VIDEO_ID)->assertForbidden();
-        $this->postJson("/api/extension/transcriptions/{$attempt->id}/select")->assertForbidden();
-        $this->assertDatabaseCount('audio_transcriptions', 1);
+        $this->getJson($url)->assertOk()->assertJsonPath('positions', []);
+        $id = $this->postJson('/api/extension/transcriptions', $this->payload(['user_id' => $this->user->id]))
+            ->assertCreated()->json('attempt.id');
+        $this->assertDatabaseHas('audio_transcriptions', ['id' => $id, 'user_id' => $other->id]);
+        $this->getJson($url.'&sec=100')->assertJsonCount(1, 'attempts')->assertJsonPath('attempts.0.id', $id);
+
+        $this->postJson("/api/extension/transcriptions/{$id}/select")->assertOk();
+        $this->assertNotNull($mine->fresh()->selected_at);
+
+        $this->postJson("/api/extension/transcriptions/{$mine->id}/select")->assertNotFound();
+    }
+
+    public function test_migration_assigns_existing_attempts_to_super_admin(): void
+    {
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+
+        Schema::drop('audio_transcriptions');
+        (require database_path('migrations/2026_12_29_000001_create_audio_transcriptions_table.php'))->up();
+        DB::table('audio_transcriptions')->insert($this->payload(['id' => 'existing']));
+        (require database_path('migrations/2026_12_29_000002_add_user_id_to_audio_transcriptions_table.php'))->up();
+
+        $this->assertSame($superAdmin->id, AudioTranscription::find('existing')->user_id);
     }
 }
