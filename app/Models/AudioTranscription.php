@@ -21,6 +21,7 @@ class AudioTranscription extends Model
 
     protected $fillable = [
         'id',
+        'user_id',
         'video_id',
         'start_sec',
         'duration_sec',
@@ -32,6 +33,7 @@ class AudioTranscription extends Model
     ];
 
     protected $casts = [
+        'user_id' => 'integer',
         'start_sec' => 'integer',
         'duration_sec' => 'integer',
         'playback_rate' => 'float',
@@ -45,6 +47,11 @@ class AudioTranscription extends Model
                 $model->id = Str::ulid();
             }
         });
+    }
+
+    public function scopeOwnedBy(Builder $query, int $userId): Builder
+    {
+        return $query->where('user_id', $userId);
     }
 
     public function scopeAtPosition(Builder $query, string $videoId, int $sec): Builder

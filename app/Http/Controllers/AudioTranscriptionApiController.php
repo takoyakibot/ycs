@@ -2,8 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Controllers\Concerns\ManageAccessControl;
-use App\Models\Archive;
 use App\Models\AudioTranscription;
 use App\Services\SubtitleFingerprintService;
 use App\Services\SubtitleMatchingService;
@@ -15,11 +13,10 @@ use Illuminate\Validation\Rule;
  * 曲頭の録音の文字起こし（Chrome拡張の管理者版用、#1082）
  *
  * 音声は受け取らず、拡張側で文字起こしした文字だけを保存する。
+ * 結果は保存した人ごとに分ける。チャンネルのデータには触れないため、だれのチャンネルの動画でも使える。
  */
 class AudioTranscriptionApiController extends Controller
 {
-    use ManageAccessControl;
-
     /**
      * 候補として返す最小の類似度
      *
@@ -49,15 +46,14 @@ class AudioTranscriptionApiController extends Controller
             'settings' => ['required', 'string', 'max:50'],
             'playback_rate' => ['required', 'numeric', 'between:0.25,4'],
         ]);
-        $this->authorizeVideo($validated['video_id']);
 
-        $transcription = AudioTranscription::create($validated);
+        $transcription = AudioTranscription::create($validated + ['user_id' => $request->user()->id]);
 
         return response()->json(['attempt' => $this->present($transcription)], 201);
     }
 
     /**
-     * 保存済みの試行を取得する
+     * 自分が保存した試行を取得する
      *
      * sec を指定するとその位置の試行を候補つきで、省略すると試行のある位置だけを返す
      */
@@ -68,18 +64,18 @@ class AudioTranscriptionApiController extends Controller
             'sec' => ['sometimes', 'integer', 'min:0', 'max:86400'],
         ]);
         $videoId = $validated['video_id'];
-        $this->authorizeVideo($videoId);
+        $own = AudioTranscription::ownedBy($request->user()->id);
 
         if (! isset($validated['sec'])) {
             return response()->json([
                 'video_id' => $videoId,
-                'positions' => AudioTranscription::where('video_id', $videoId)
+                'positions' => $own->where('video_id', $videoId)
                     ->distinct()->orderBy('start_sec')->pluck('start_sec'),
             ]);
         }
 
         // 候補は保存せず毎回引き直す。照合データが増えれば、録り直さなくても候補が出るようになる
-        $attempts = AudioTranscription::atPosition($videoId, (int) $validated['sec'])
+        $attempts = $own->atPosition($videoId, (int) $validated['sec'])
             ->orderByRaw('selected_at IS NULL')
             ->orderByDesc('selected_at')
             ->orderByDesc('id')
@@ -95,14 +91,16 @@ class AudioTranscriptionApiController extends Controller
     }
 
     /**
-     * 使う試行を人が選ぶ。同じ位置のほかの試行の選択は外す
+     * 使う試行を人が選ぶ。同じ位置の、自分のほかの試行の選択は外す
      */
-    public function select(AudioTranscription $transcription)
+    public function select(Request $request, AudioTranscription $transcription)
     {
-        $this->authorizeVideo($transcription->video_id);
+        $userId = $request->user()->id;
+        abort_if($transcription->user_id !== $userId, 404);
 
-        DB::transaction(function () use ($transcription) {
-            AudioTranscription::atPosition($transcription->video_id, $transcription->start_sec)
+        DB::transaction(function () use ($transcription, $userId) {
+            AudioTranscription::ownedBy($userId)
+                ->atPosition($transcription->video_id, $transcription->start_sec)
                 ->whereKeyNot($transcription->id)
                 ->whereNotNull('selected_at')
                 ->update(['selected_at' => null]);
@@ -110,22 +108,6 @@ class AudioTranscriptionApiController extends Controller
         });
 
         return response()->json(['id' => $transcription->id, 'selected_at' => $transcription->selected_at]);
-    }
-
-    /**
-     * アーカイブに登録済みの動画は、そのチャンネルの管理者だけが扱える（字幕の保存と同じ条件）
-     */
-    private function authorizeVideo(string $videoId): void
-    {
-        $archive = Archive::where('video_id', $videoId)->first();
-        if (! $archive) {
-            return;
-        }
-
-        $channel = $archive->channel;
-        if (! $channel || ! $this->canAccessChannel($channel)) {
-            abort(response()->json(['message' => 'このチャンネルへのアクセス権限がありません'], 403));
-        }
     }
 
     private function present(AudioTranscription $transcription): array
