@@ -1,6 +1,8 @@
 import state from './state.js';
 import { reportSubtitlesUnavailable } from './subtitle-scan.js';
 import { getVideoId } from './utils.js';
+import { showTranscribedCandidates } from './transcribe.js';
+import { toCandidateItem } from './candidate-item.js';
 import { loadYcsApiSettings, postSubtitlesToServer, missingTokenMessage } from './api.js';
 import {
   pickPreferredCaptionTrack,
@@ -67,14 +69,21 @@ export async function showSongCandidates(marker, threshold = null) {
 
     if (result.has_subtitles === false) {
       open([{ type: 'message', label: '字幕を取得しています…' }]);
-      await ensureSubtitlesOnServer(videoId);
+      try {
+        await ensureSubtitlesOnServer(videoId);
+      } catch (error) {
+        if (!error.noCaptions || isStale()) throw error;
+        await showTranscribedCandidates(marker, open, isStale);
+        return;
+      }
       if (isStale()) return;
       result = await fetchSongCandidates(videoId, sec, threshold);
       if (isStale()) return;
     }
 
     if (result.has_fingerprint === false) {
-      openSongCandidatePopup(input, [{ type: 'message', label: 'この位置の字幕から候補を計算できませんでした（歌声の字幕が少ない可能性があります）' }]);
+      // 歌声の字幕が少なく照合できない位置も、録音の文字起こしで補う
+      await showTranscribedCandidates(marker, open, isStale);
       return;
     }
 
@@ -95,18 +104,7 @@ export async function showSongCandidates(marker, threshold = null) {
       return;
     }
 
-    const items = candidates.map(c => {
-      // マスタ未登録の候補は元の表記（text）を優先する
-      const title = c.song_title || c.text || c.normalized_text || '';
-      return {
-        type: 'candidate',
-        label: title,
-        artist: c.song_artist || '',
-        // 挿入値はタイムスタンプの表記慣習（「曲名 / アーティスト」）に合わせる
-        insertValue: c.song_artist ? `${title} / ${c.song_artist}` : title,
-        similarity: c.similarity,
-      };
-    });
+    const items = candidates.map(toCandidateItem);
 
     if (candidates.length < 3 && currentThreshold > 0.05) {
       const lowerThreshold = Math.max(0.05, Math.round((currentThreshold - 0.05) * 100) / 100);
@@ -153,7 +151,7 @@ export function ensureSubtitlesOnServer(videoId) {
     const { tracks, direct } = await getCaptionTracks(videoId);
     if (!tracks || tracks.length === 0) {
       reportSubtitlesUnavailable(videoId);
-      throw new Error('この動画には字幕がありません');
+      throw Object.assign(new Error('この動画には字幕がありません'), { noCaptions: true });
     }
     const track = pickPreferredCaptionTrack(tracks);
     const segments = await fetchSubtitleSegments(track, videoId, direct);
