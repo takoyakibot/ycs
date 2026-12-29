@@ -8,6 +8,7 @@ let lyricsPastePopup = null;
 let lyricsPastePopupCleanup = null;
 let songCandidatePopup = null;
 let songCandidatePopupCleanup = null;
+let songCandidateKeydown = null; // 開いている候補ポップアップのキー処理
 let songCandidateRequestSeq = 0;
 let suggestDebounceTimer = null;
 let suggestAbortController = null;
@@ -19,6 +20,22 @@ export function getSongCandidateRequestSeq() { return songCandidateRequestSeq; }
 
 function getSelectableItems(popup) {
   return popup.querySelectorAll('.vdg-paste-popup-item:not(.message)');
+}
+
+/**
+ * 曲名欄にカーソルがないとき（「候補」ボタンを押した直後など）のキー操作を、候補ポップアップで処理する
+ * 候補の選択に使うキーだけを受け取り、処理したら true を返す。再生・停止などは従来どおり働く
+ */
+export function handleSongCandidateKeydown(e) {
+  if (!songCandidateKeydown || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const count = getSelectableItems(songCandidatePopup).length;
+  const usable = e.key === 'Escape'
+    || (count > 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown'))
+    || (e.key === 'Enter' && popupSelectedIndex >= 0 && popupSelectedIndex < count);
+  if (!usable) return false;
+  songCandidateKeydown(e);
+  e.stopImmediatePropagation();
+  return true;
 }
 
 function updatePopupSelection(popup, index) {
@@ -262,9 +279,11 @@ export function openSongCandidatePopup(input, items) {
   };
 
   input.addEventListener('keydown', onKeydown, true);
+  songCandidateKeydown = onKeydown;
   document.addEventListener('mousedown', onOutsideMousedown, true);
   listEl?.addEventListener('scroll', reposition);
   songCandidatePopupCleanup = () => {
+    songCandidateKeydown = null;
     input.removeEventListener('keydown', onKeydown, true);
     document.removeEventListener('mousedown', onOutsideMousedown, true);
     listEl?.removeEventListener('scroll', reposition);

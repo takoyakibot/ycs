@@ -22,6 +22,7 @@ export {
   showLyricsPastePopup,
   closeSongCandidatePopup,
   openSongCandidatePopup,
+  handleSongCandidateKeydown,
   cancelSongSuggest,
   onSongInputForSuggest,
 } from './song-candidates-shared.js';

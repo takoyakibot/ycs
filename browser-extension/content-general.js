@@ -877,6 +877,7 @@
   let lyricsPastePopupCleanup = null;
   let songCandidatePopup = null;
   let songCandidatePopupCleanup = null;
+  let songCandidateKeydown = null; // 開いている候補ポップアップのキー処理
   let songCandidateRequestSeq = 0;
   let suggestDebounceTimer = null;
   let suggestAbortController = null;
@@ -888,6 +889,22 @@
 
   function getSelectableItems(popup) {
     return popup.querySelectorAll('.vdg-paste-popup-item:not(.message)');
+  }
+
+  /**
+   * 曲名欄にカーソルがないとき（「候補」ボタンを押した直後など）のキー操作を、候補ポップアップで処理する
+   * 候補の選択に使うキーだけを受け取り、処理したら true を返す。再生・停止などは従来どおり働く
+   */
+  function handleSongCandidateKeydown(e) {
+    if (!songCandidateKeydown || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const count = getSelectableItems(songCandidatePopup).length;
+    const usable = e.key === 'Escape'
+      || (count > 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown'))
+      || (e.key === 'Enter' && popupSelectedIndex >= 0 && popupSelectedIndex < count);
+    if (!usable) return false;
+    songCandidateKeydown(e);
+    e.stopImmediatePropagation();
+    return true;
   }
 
   function updatePopupSelection(popup, index) {
@@ -1131,9 +1148,11 @@
     };
 
     input.addEventListener('keydown', onKeydown, true);
+    songCandidateKeydown = onKeydown;
     document.addEventListener('mousedown', onOutsideMousedown, true);
     listEl?.addEventListener('scroll', reposition);
     songCandidatePopupCleanup = () => {
+      songCandidateKeydown = null;
       input.removeEventListener('keydown', onKeydown, true);
       document.removeEventListener('mousedown', onOutsideMousedown, true);
       listEl?.removeEventListener('scroll', reposition);
@@ -3234,9 +3253,10 @@
     const text = (marker.text || '').trim();
     if (text !== '' && !confirm(`「${text}」(${formatTimestamp(marker.time)}) を削除しますか？`)) return;
     pushMarkerHistory();
-    state.tsMarkers = state.tsMarkers.filter(m => m.id !== state.selectedMarkerId);
-    // 削除直後にDeleteの連打で意図しないマーカーが消えないよう、選択は解除する
-    state.selectedMarkerId = null;
+    const index = state.tsMarkers.indexOf(marker);
+    state.tsMarkers = state.tsMarkers.filter(m => m !== marker);
+    // 続けて操作できるよう次のマーカーを選ぶ（末尾を消したら1つ前）。再生位置は動かさない
+    state.selectedMarkerId = (state.tsMarkers[index] ?? state.tsMarkers[index - 1])?.id ?? null;
     updateTimestampList();
     drawVolumeGraph();
     saveMarkersToStorage();
@@ -4367,6 +4387,7 @@
 
       // ポップアップが開いている間は、ポップアップ側のキー処理を優先する
       if (isTextInput && (isLyricsPastePopupOpen() || isSongCandidatePopupOpen())) return;
+      if (!isTextInput && handleSongCandidateKeydown(e)) return;
 
       // 曲名入力中のEnter/Escは入力状態を終了して選択状態に戻す
       if (isTextInput && (e.key === 'Enter' || e.key === 'Escape')) {
@@ -4398,7 +4419,8 @@
       if ((e.key === 'Delete' || e.key === 'Backspace') && !isTextInput) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        deleteSelectedMarker();
+        // 削除後は次のマーカーが選ばれるため、押しっぱなしで続けて消えないようにする
+        if (!e.repeat) deleteSelectedMarker();
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
         e.stopImmediatePropagation();
