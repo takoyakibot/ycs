@@ -710,6 +710,15 @@
   const WINDOW_LEAD_SEC = 1;
   const WINDOW_DURATION_SEC = 120;
 
+  function extractSubtitleWindow(segments, sec) {
+    const start = Math.max(0, sec - WINDOW_LEAD_SEC);
+    const end = sec + WINDOW_DURATION_SEC;
+    return segments
+      .filter(s => s.start + s.duration > start && s.start < end)
+      .map(s => s.text)
+      .join(' ');
+  }
+
   const subtitleSentCache = new Set();
   const subtitleSendInFlight = new Map();
 
@@ -5104,6 +5113,44 @@
     reposition();
   }
 
+  let subtitleCache = null;
+
+  async function getSubtitleTextForPosition(videoId, sec) {
+    if (!subtitleCache || subtitleCache.videoId !== videoId) {
+      const { tracks, direct } = await getCaptionTracks(videoId);
+      if (!tracks || tracks.length === 0) {
+        throw new Error('この動画には字幕がありません');
+      }
+      const track = pickPreferredCaptionTrack(tracks);
+      const segments = await fetchSubtitleSegments(track, videoId, direct);
+      if (!segments || segments.length === 0) {
+        throw new Error('字幕を取得できませんでした');
+      }
+      subtitleCache = { videoId, segments };
+    }
+    return extractSubtitleWindow(subtitleCache.segments, sec);
+  }
+
+  async function fetchPublicSongCandidates(subtitleText, threshold = null) {
+    if (!state.ycsServerUrl) {
+      await loadYcsApiSettings();
+    }
+    const body = { subtitle_text: subtitleText, duration_sec: WINDOW_DURATION_SEC };
+    if (threshold !== null) {
+      body.threshold = threshold;
+    }
+    const response = await fetch(`${state.ycsServerUrl}/api/public/subtitle-matches`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`候補の取得に失敗しました (${response.status})`);
+    return response.json();
+  }
+
   let subtitlePrepareFlow = null;
 
   async function showSongCandidates(marker, threshold = null) {
@@ -5137,7 +5184,13 @@
       }
 
       const sec = Math.floor(marker.time);
-      let result = await fetchSongCandidates(videoId, sec, threshold);
+      let result;
+      try {
+        result = await fetchSongCandidates(videoId, sec, threshold);
+      } catch (error) {
+        if (!error.forbidden) throw error;
+        result = await matchWithoutSaving(videoId, sec, threshold);
+      }
       if (isStale()) return;
 
       if (result.has_subtitles === false) {
@@ -5195,6 +5248,19 @@
     }
   }
 
+  /**
+   * 字幕をサーバーに保存せずに照合する（一般版と同じ方法）
+   * ほかの人が登録したチャンネルの動画には字幕を保存できないため、候補だけを引く
+   */
+  async function matchWithoutSaving(videoId, sec, threshold) {
+    const { tracks } = await getCaptionTracks(videoId);
+    const text = tracks?.length ? await getSubtitleTextForPosition(videoId, sec) : '';
+    // 一般版と同じ下限。字幕がない・少ない位置は、呼び出し元が録音の文字起こしで補う
+    if (!text || text.trim().length < 10) return { has_fingerprint: false };
+    const { candidates } = await fetchPublicSongCandidates(text, threshold);
+    return { candidates, threshold };
+  }
+
   async function fetchSongCandidates(videoId, sec, threshold = null) {
     let url = `${state.ycsServerUrl}/api/extension/subtitle-matches?video_id=${encodeURIComponent(videoId)}&sec=${sec}`;
     if (threshold !== null) {
@@ -5208,7 +5274,7 @@
     });
 
     if (response.status === 401) throw new Error('APIトークンが無効です');
-    if (response.status === 403) throw new Error('このチャンネルへのアクセス権限がありません');
+    if (response.status === 403) throw Object.assign(new Error('このチャンネルへのアクセス権限がありません'), { forbidden: true });
     if (response.status === 404) throw new Error('この動画はアーカイブに登録されていません');
     if (!response.ok) throw new Error(`候補の取得に失敗しました (${response.status})`);
 

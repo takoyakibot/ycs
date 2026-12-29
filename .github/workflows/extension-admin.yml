@@ -1,0 +1,55 @@
+# 管理者版ブラウザ拡張（ストアには出さない）の ZIP を GitHub Releases に置く
+#
+# manifest.json のバージョンを上げて develop にマージし、同じ番号のタグ（extension-admin-v0.1.0 など）を push すると動く。
+# 一般版（Chrome Web Store）は extension-general.yml を参照。
+name: Extension (admin)
+
+on:
+  push:
+    tags: ['extension-admin-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release admin ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: browser-extension/package-lock.json
+
+      - name: Verify tag matches manifest version
+        run: |
+          VERSION=$(node -p "require('./browser-extension/manifest.json').version")
+          if [ "extension-admin-v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::タグ ${GITHUB_REF_NAME} と manifest.json のバージョン ${VERSION} が一致しない"
+            exit 1
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: browser-extension
+        run: |
+          npm ci
+          npm run build
+          scripts/package-admin.sh "$GITHUB_WORKSPACE/ycs-extension-admin-${VERSION}.zip"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          歌枠タイムスタンプ検出の管理者版です。歌枠履歴er:D のアカウントと API トークンが必要です。動作は保証しません。
+
+          下の \`ycs-extension-admin-${VERSION}.zip\` をダウンロードして展開し、中の \`WHISPER.md\`（[ここでも読めます](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/browser-extension/WHISPER.md)）に沿って準備してください。自動では更新されません。
+
+          アカウントなしで使える一般版は https://ycs.alpacasandbag.jp/extension から入れられます。
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "ycs-extension-admin-${VERSION}.zip" \
+            --title "歌枠タイムスタンプ検出（管理者版） ${VERSION}" --notes-file notes.md

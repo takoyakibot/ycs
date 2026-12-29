@@ -19,7 +19,7 @@ elseif (-not (Test-Path -LiteralPath $model)) { "モデルがありません: $m
 elseif (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { 'ffmpeg がありません（入れた直後なら PowerShell を開き直してください）' }
 if ($problem) {
     Write-Host $problem -ForegroundColor Red
-    Write-Host '準備の手順は browser-extension\WHISPER.md を参照してください'
+    Write-Host '準備の手順は WHISPER.md を参照してください'
     exit 1
 }
 
