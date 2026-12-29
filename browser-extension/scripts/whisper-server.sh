@@ -1,10 +1,9 @@
 #!/bin/bash
 #
-# 文字起こし（試験）用の whisper.cpp サーバーを起動する。Ctrl+C で停止。
+# 文字起こし用の whisper.cpp サーバーを起動する。Ctrl+C で停止。
 # このPCの中（127.0.0.1）からの接続だけを受け付ける。
 #
-# 準備: brew install whisper-cpp ffmpeg
-#       モデルは ~/.local/share/whisper-models/ に置く（WHISPER_MODEL で変更可）
+# 準備は WHISPER.md を参照。モデルの場所は WHISPER_MODEL で変更できる
 # ポートは manifest.json の host_permissions・background.js の WHISPER_SERVER_URL と揃えること
 
 set -eu

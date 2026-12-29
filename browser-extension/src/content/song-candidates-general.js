@@ -28,7 +28,7 @@ export {
 
 let subtitleCache = null;
 
-async function getSubtitleTextForPosition(videoId, sec) {
+export async function getSubtitleTextForPosition(videoId, sec) {
   if (!subtitleCache || subtitleCache.videoId !== videoId) {
     const { tracks, direct } = await getCaptionTracks(videoId);
     if (!tracks || tracks.length === 0) {
@@ -44,7 +44,7 @@ async function getSubtitleTextForPosition(videoId, sec) {
   return extractSubtitleWindow(subtitleCache.segments, sec);
 }
 
-async function fetchPublicSongCandidates(subtitleText, threshold = null) {
+export async function fetchPublicSongCandidates(subtitleText, threshold = null) {
   if (!state.ycsServerUrl) {
     await loadYcsApiSettings();
   }

@@ -146,6 +146,8 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 - `manifest.json` を使用
 - background（Service Worker）・offscreen を含む全機能が有効
 - tabCapture による音声キャプチャ、Claude API 毒性チェック、YCS API 連携（トークン認証）等
+- ストアには出さず、ZIP を GitHub Releases に置く。`manifest.json` のバージョンを上げて `develop` にマージし、同じ番号のタグ（`extension-admin-v0.1.0` など）を push すると CI が作る。手元で作るときは `npm run build && scripts/package-admin.sh`
+- 使う人への案内は [WHISPER.md](WHISPER.md)
 
 ### 一般版
 - `manifest.general.json` を使用
