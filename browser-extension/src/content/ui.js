@@ -82,6 +82,12 @@ export function createEmbeddedTriggerButton() {
   document.body.appendChild(buttonContainer);
   state.embeddedTriggerButton = buttonContainer;
 
+  // マウスで押した後にフォーカスが残ると、マーカー操作のEnterやNがボタンに奪われるため外す
+  // （キーボードで押したとき（detail が 0）は、Tab移動の位置を失わないよう残す）
+  buttonContainer.addEventListener('click', (e) => {
+    if (e.detail > 0) e.target.closest('button')?.blur();
+  });
+
   // YCSボタンのイベント
   buttonContainer.querySelector('#ycs-trigger-btn').addEventListener('click', () => {
     toggleEmbeddedUI();
