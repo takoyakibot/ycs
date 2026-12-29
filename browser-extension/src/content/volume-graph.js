@@ -1169,7 +1169,8 @@ export function setupVolumeGraphEvents() {
     if ((e.key === 'Delete' || e.key === 'Backspace') && !isTextInput) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      deleteSelectedMarker();
+      // 削除後は次のマーカーが選ばれるため、押しっぱなしで続けて消えないようにする
+      if (!e.repeat) deleteSelectedMarker();
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       e.stopImmediatePropagation();

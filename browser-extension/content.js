@@ -5831,9 +5831,10 @@
     const text = (marker.text || '').trim();
     if (text !== '' && !confirm(`「${text}」(${formatTimestamp(marker.time)}) を削除しますか？`)) return;
     pushMarkerHistory();
-    state.tsMarkers = state.tsMarkers.filter(m => m.id !== state.selectedMarkerId);
-    // 削除直後にDeleteの連打で意図しないマーカーが消えないよう、選択は解除する
-    state.selectedMarkerId = null;
+    const index = state.tsMarkers.indexOf(marker);
+    state.tsMarkers = state.tsMarkers.filter(m => m !== marker);
+    // 続けて操作できるよう次のマーカーを選ぶ（末尾を消したら1つ前）。再生位置は動かさない
+    state.selectedMarkerId = (state.tsMarkers[index] ?? state.tsMarkers[index - 1])?.id ?? null;
     updateTimestampList();
     drawVolumeGraph();
     saveMarkersToStorage();
@@ -7004,7 +7005,8 @@
       if ((e.key === 'Delete' || e.key === 'Backspace') && !isTextInput) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        deleteSelectedMarker();
+        // 削除後は次のマーカーが選ばれるため、押しっぱなしで続けて消えないようにする
+        if (!e.repeat) deleteSelectedMarker();
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
         e.stopImmediatePropagation();
