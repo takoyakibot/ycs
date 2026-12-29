@@ -64,6 +64,9 @@ export function chooseAttempt(attempts) {
     || attempts.reduce((best, a) => (!best || topSimilarity(a) > topSimilarity(best) ? a : best), null);
 }
 
+/** 保存済みの文字起こしのうち、使う試行の歌詞。なければ空文字 */
+export const fetchSavedLyrics = async (videoId, sec) => chooseAttempt(await fetchAttempts(videoId, sec))?.text ?? '';
+
 /**
  * 1つの録音を、十分な類似度の候補が出るまで設定を変えて文字起こしする（空耳が多い結果では終えない）
  * 聞き取れなかった結果は照合に使えないため保存しない。すべて聞き取れなければ理由を返す

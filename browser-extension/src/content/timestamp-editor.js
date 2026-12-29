@@ -10,6 +10,7 @@ import {
   onSongInputForSuggest, cancelSongSuggest,
 } from './song-candidates.js';
 import { addTranscribeButton } from './transcribe.js';
+import { addSearchButtons } from './lyrics-search.js';
 
 function formatTimestamp(seconds) {
   const h = Math.floor(seconds / 3600);
@@ -77,7 +78,10 @@ export function updateTimestampList() {
     });
   });
 
-  if (!IS_GENERAL_EDITION) addTranscribeButton(listEl);
+  if (!IS_GENERAL_EDITION) {
+    addTranscribeButton(listEl);
+    addSearchButtons(listEl);
+  }
 
   listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
     row.addEventListener('click', (e) => {
