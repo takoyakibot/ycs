@@ -15,6 +15,7 @@ import { toCandidateItem } from './candidate-item.js';
 import {
   session, busyReason, withSilentCapture, recordWithAdRetry, transcribe, hearingProblem, assertContinuable,
 } from './transcribe-record.js';
+import { removePhantoms, lyricsSearchUrl } from './transcribe-text.js';
 
 const PANEL_ID = 'ycs-transcribe';
 const PLAYBACK_RATES = [1, 1.5, 2];
@@ -22,6 +23,8 @@ const MODEL = 'large-v3-turbo'; // scripts/whisper-server.sh の既定のモデ�
 // 試す順。キーは background.js の TRANSCRIBE_SETTINGS
 const SETTINGS = { default: '標準', no_context: '前の文を引き継がない', temperature: '候補を広げる' };
 const GOOD_SIMILARITY = 0.15; // SubtitleMatchingService::DEFAULT_THRESHOLD
+// 空耳がこの回数以上あれば、その間の歌詞が抜けているとみなす
+const PHANTOM_RETRY_COUNT = 2;
 const SAME_POSITION_SEC = 10; // AudioTranscription::SAME_POSITION_SEC
 
 const rowsByVideo = new Map(); // videoId → Map(秒 → 行)
@@ -62,7 +65,7 @@ export function chooseAttempt(attempts) {
 }
 
 /**
- * 1つの録音を、十分な類似度の候補が出るまで設定を変えて文字起こしする
+ * 1つの録音を、十分な類似度の候補が出るまで設定を変えて文字起こしする（空耳が多い結果では終えない）
  * 聞き取れなかった結果は照合に使えないため保存しない。すべて聞き取れなければ理由を返す
  */
 export async function runAttempts(blob, { videoId, sec, playbackRate }, onAttempt, onStatus) {
@@ -72,7 +75,7 @@ export async function runAttempts(blob, { videoId, sec, playbackRate }, onAttemp
   for (const [i, settings] of names.entries()) {
     assertContinuable(videoId);
     onStatus(`文字起こし中…（${i + 1} / 最大${names.length}回目）`);
-    const text = await transcribe(blob, settings);
+    const { text, count: phantoms } = removePhantoms(await transcribe(blob, settings));
     const reason = hearingProblem(text);
     if (reason) {
       problem = reason;
@@ -89,7 +92,7 @@ export async function runAttempts(blob, { videoId, sec, playbackRate }, onAttemp
       playback_rate: playbackRate,
     });
     onAttempt(attempt);
-    if (topSimilarity(attempt) >= GOOD_SIMILARITY) break;
+    if (topSimilarity(attempt) >= GOOD_SIMILARITY && phantoms < PHANTOM_RETRY_COUNT) break;
   }
   return heard ? '' : problem;
 }
@@ -153,16 +156,20 @@ const candidateHtml = (c, attemptId, index) => {
     <button type="button" data-act="insert" data-attempt="${attemptId}" data-candidate="${index}">入れる</button></div>`;
 };
 
+const searchHtml = (attempt) => `<a href="${escapeHtml(lyricsSearchUrl(attempt.text))}" target="_blank" rel="noopener noreferrer"
+  title="歌詞の一部をGoogleに送って検索します" style="color:#8bf;">Googleで調べる</a>`;
+
 function attemptHtml(attempt, best) {
   return `<div style="margin-top:6px;padding:6px;background:#111;border-radius:4px;">
     <div style="display:flex;gap:6px;">
       <span style="flex:1;color:#aaa;">${escapeHtml(SETTINGS[attempt.settings] || attempt.settings)}・${attempt.playback_rate}倍</span>
+      ${searchHtml(attempt)}
       ${attempt === best
         ? `<span style="color:#8d8;">${attempt.selected ? '選択中' : '自動で選択中'}</span>`
         : `<button type="button" data-act="select" data-attempt="${attempt.id}">これを使う</button>`}
     </div>
     ${attempt.candidates.map((c, i) => candidateHtml(c, attempt.id, i)).join('') || '<div>候補なし</div>'}
-    <div style="margin-top:4px;max-height:80px;overflow:auto;user-select:text;color:#aaa;">${escapeHtml(attempt.text)}</div>
+    <div style="margin-top:4px;max-height:80px;overflow:auto;user-select:text;color:#aaa;">${escapeHtml(removePhantoms(attempt.text).text)}</div>
   </div>`;
 }
 
@@ -172,7 +179,7 @@ function rowHtml(row, index) {
   const result = row.status === 'working' ? '処理中…'
     : row.status === 'error' ? `<span style="color:#f99;">${escapeHtml(row.note)}</span>`
     : row.saved && !row.attempts ? '読み込み中…'
-    : best && !best.candidates.length ? '候補が見つかりませんでした' : '';
+    : best && !best.candidates.length ? `候補が見つかりませんでした ${row.expanded ? '' : searchHtml(best)}` : '';
   return `<div data-row="${index}" style="padding:6px 0;border-top:1px solid #333;">
     <div style="display:flex;gap:6px;align-items:center;">
       <input type="checkbox" data-act="check" ${row.checked ? 'checked' : ''} ${disabled}>

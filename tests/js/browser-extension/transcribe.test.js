@@ -61,6 +61,15 @@ describe('runAttempts', () => {
       .toEqual({ problem: '', saved: 3, settings: ['default', 'no_context', 'temperature'] });
   });
 
+  it('空耳が続いた結果は、0.15以上でも設定を変えて続ける。保存するのは空耳を除いた歌詞', async () => {
+    const phantom = '作詞・作曲・編曲 初音ミク ';
+    expect(await run([`${phantom}${phantom}歌詞`, '歌詞'], [0.2, 0.3]))
+      .toEqual({ problem: '', saved: 2, settings: ['default', 'no_context'] });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).text).toBe('歌詞');
+    record.transcribe.mockReset();
+    expect((await run([`${phantom}歌詞`], [0.2])).settings).toEqual(['default']);
+  });
+
   it('聞き取れなかった結果は保存せず、次の設定を試す', async () => {
     expect(await run(['失敗', '歌詞'], [0.2])).toEqual({ problem: '', saved: 1, settings: ['default', 'no_context'] });
   });

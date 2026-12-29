@@ -4230,6 +4230,48 @@
   }
 
   /**
+   * 【管理者版のみ】文字起こし結果の後処理: 空耳の定型文の除去と、歌詞での検索（#1082）
+   */
+
+  // Whisper が前奏や無音で出力する、実際には歌われていない定型文。
+  // 「初音ミク」だけの歌詞を消さないよう、役割の表記とセットのときだけ対象にする
+  const ROLES = '(?:作詞|作曲|編曲)(?:[・、,/\\s]*(?:作詞|作曲|編曲))';
+  const PHANTOM = new RegExp([
+    `${ROLES}*[・、:：\\s]*初音ミク`,
+    `${ROLES}+[:：\\s]+\\S{1,20}(?=\\s|$)`, // 初音ミク以外の名前。役割が2つ以上並ぶときだけ
+    '(?:最後まで)?ご視聴(?:いただき)?[、\\s]*ありがとうございま(?:した|す)[。!！]?',
+  ].join('|'), 'gu');
+
+  const EXCERPT_LENGTH = 60;
+  // 曲頭の雑談を避け、歌に入っている見込みの高い位置から抜き出す
+  const EXCERPT_START = 0.4;
+
+  /** 空耳の定型文を取り除く。count は取り除いた数 */
+  function removePhantoms(text) {
+    let count = 0;
+    const cleaned = text.replace(PHANTOM, () => {
+      count++;
+      return ' ';
+    });
+    return { text: count ? cleaned.replace(/\s+/gu, ' ').trim() : text, count };
+  }
+
+  /** 中ほどの歌詞から曲名を調べるGoogle検索のURL */
+  function lyricsSearchUrl(text) {
+    const lyrics = removePhantoms(text).text
+      .replace(/(\S{1,10}?)(?:\s*\1){2,}/gu, '$1') // 「ま ま ま …」のような連続
+      .replace(/\s+/gu, ' ')
+      .trim();
+    const chars = [...lyrics];
+    let start = Math.max(0, Math.min(Math.floor(chars.length * EXCERPT_START), chars.length - EXCERPT_LENGTH));
+    // 言葉の途中から始めない（近くに区切りがなければそのまま）
+    const space = start ? chars.indexOf(' ', start - 1) : -1;
+    if (space >= 0 && space - start < 20) start = space + 1;
+    const excerpt = chars.slice(start, start + EXCERPT_LENGTH).join('').trim();
+    return `https://www.google.com/search?q=${encodeURIComponent(`${excerpt} 曲名`)}`;
+  }
+
+  /**
    * 【管理者版のみ】字幕のない動画の曲名候補を、曲頭の録音の文字起こしから出す（#1082）
    *
    * 1回の録音を設定を変えて数回文字起こしし、聞き取れた結果をすべてサーバーに保存する。
@@ -4242,6 +4284,8 @@
   // 試す順。キーは background.js の TRANSCRIBE_SETTINGS
   const SETTINGS = { default: '標準', no_context: '前の文を引き継がない', temperature: '候補を広げる' };
   const GOOD_SIMILARITY = 0.15; // SubtitleMatchingService::DEFAULT_THRESHOLD
+  // 空耳がこの回数以上あれば、その間の歌詞が抜けているとみなす
+  const PHANTOM_RETRY_COUNT = 2;
   const SAME_POSITION_SEC = 10; // AudioTranscription::SAME_POSITION_SEC
 
   const rowsByVideo = new Map(); // videoId → Map(秒 → 行)
@@ -4282,7 +4326,7 @@
   }
 
   /**
-   * 1つの録音を、十分な類似度の候補が出るまで設定を変えて文字起こしする
+   * 1つの録音を、十分な類似度の候補が出るまで設定を変えて文字起こしする（空耳が多い結果では終えない）
    * 聞き取れなかった結果は照合に使えないため保存しない。すべて聞き取れなければ理由を返す
    */
   async function runAttempts(blob, { videoId, sec, playbackRate }, onAttempt, onStatus) {
@@ -4292,7 +4336,7 @@
     for (const [i, settings] of names.entries()) {
       assertContinuable(videoId);
       onStatus(`文字起こし中…（${i + 1} / 最大${names.length}回目）`);
-      const text = await transcribe(blob, settings);
+      const { text, count: phantoms } = removePhantoms(await transcribe(blob, settings));
       const reason = hearingProblem(text);
       if (reason) {
         problem = reason;
@@ -4309,7 +4353,7 @@
         playback_rate: playbackRate,
       });
       onAttempt(attempt);
-      if (topSimilarity(attempt) >= GOOD_SIMILARITY) break;
+      if (topSimilarity(attempt) >= GOOD_SIMILARITY && phantoms < PHANTOM_RETRY_COUNT) break;
     }
     return heard ? '' : problem;
   }
@@ -4373,16 +4417,20 @@
     <button type="button" data-act="insert" data-attempt="${attemptId}" data-candidate="${index}">入れる</button></div>`;
   };
 
+  const searchHtml = (attempt) => `<a href="${escapeHtml(lyricsSearchUrl(attempt.text))}" target="_blank" rel="noopener noreferrer"
+  title="歌詞の一部をGoogleに送って検索します" style="color:#8bf;">Googleで調べる</a>`;
+
   function attemptHtml(attempt, best) {
     return `<div style="margin-top:6px;padding:6px;background:#111;border-radius:4px;">
     <div style="display:flex;gap:6px;">
       <span style="flex:1;color:#aaa;">${escapeHtml(SETTINGS[attempt.settings] || attempt.settings)}・${attempt.playback_rate}倍</span>
+      ${searchHtml(attempt)}
       ${attempt === best
         ? `<span style="color:#8d8;">${attempt.selected ? '選択中' : '自動で選択中'}</span>`
         : `<button type="button" data-act="select" data-attempt="${attempt.id}">これを使う</button>`}
     </div>
     ${attempt.candidates.map((c, i) => candidateHtml(c, attempt.id, i)).join('') || '<div>候補なし</div>'}
-    <div style="margin-top:4px;max-height:80px;overflow:auto;user-select:text;color:#aaa;">${escapeHtml(attempt.text)}</div>
+    <div style="margin-top:4px;max-height:80px;overflow:auto;user-select:text;color:#aaa;">${escapeHtml(removePhantoms(attempt.text).text)}</div>
   </div>`;
   }
 
@@ -4392,7 +4440,7 @@
     const result = row.status === 'working' ? '処理中…'
       : row.status === 'error' ? `<span style="color:#f99;">${escapeHtml(row.note)}</span>`
       : row.saved && !row.attempts ? '読み込み中…'
-      : best && !best.candidates.length ? '候補が見つかりませんでした' : '';
+      : best && !best.candidates.length ? `候補が見つかりませんでした ${row.expanded ? '' : searchHtml(best)}` : '';
     return `<div data-row="${index}" style="padding:6px 0;border-top:1px solid #333;">
     <div style="display:flex;gap:6px;align-items:center;">
       <input type="checkbox" data-act="check" ${row.checked ? 'checked' : ''} ${disabled}>
