@@ -1,6 +1,6 @@
 import state from './state.js';
 import { IS_GENERAL_EDITION } from './edition.js';
-import { ZOOM_LEVELS, MARKER_SNAP_THRESHOLD_SEC, MARKER_SNAP_THRESHOLD_PX } from './config.js';
+import { ZOOM_LEVELS, MARKER_SNAP_THRESHOLD_SEC, MARKER_SNAP_THRESHOLD_PX, VIDEO_DURATION_CHANGED_EVENT } from './config.js';
 import { formatTimeDisplay, updateTimeMarker } from './utils.js';
 import { updatePlaylistUI, startAutoScan, stopAutoScan } from './playlist.js';
 import { setAudioGain, discardVolumeDataAndReset, loadVolumeData, startDirectScan } from './audio.js';
@@ -10,9 +10,11 @@ import {
   deselectMarker, blurMarkerTextInput, updateTimestampListSelection,
   scrollSelectedRowIntoView, addMarkerAtCurrentTime,
 } from './timestamp-editor.js';
-import { autoDetectSongStarts, loadChatForHeatmap } from './auto-detect.js';
+import { autoDetectSongStarts, loadChatForHeatmap, isChatHeatmapStale, resetChatHeatmap } from './auto-detect.js';
 import { copyTimestamps, importTimestamps, saveMarkersToStorage, loadMarkersFromStorage } from './timestamp-io.js';
 import { closeLyricsPastePopup, closeSongCandidatePopup, isLyricsPastePopupOpen, isSongCandidatePopupOpen, handleSongCandidateKeydown } from './song-candidates.js';
+
+window.addEventListener(VIDEO_DURATION_CHANGED_EVENT, () => drawVolumeGraph());
 
 function graphElementId() {
   return IS_GENERAL_EDITION ? 'volume-dynamics-graph-general' : 'volume-dynamics-graph';
@@ -1358,6 +1360,7 @@ export function drawChatClapOverlay(width, height) {
 export function drawVolumeGraph() {
   if (!state.volumeCtx || !state.volumeCanvas) return;
 
+  if (isChatHeatmapStale()) resetChatHeatmap();
   if (!state.chatHeatmapLoaded) loadChatForHeatmap();
 
   const width = state.volumeCanvas.width / window.devicePixelRatio;

@@ -65,6 +65,7 @@
     // Chat heatmap
     chatHeatmapBuckets: [],
     chatHeatmapLoaded: false,
+    chatHeatmapDuration: 0,
 
     // Subtitle
     currentSubtitles: [],
@@ -164,6 +165,8 @@
   const CHAT_FETCH_VERSION = 2;
   // チャットを IndexedDB に保存し終えたときに window へ発火するイベント（detail: { videoId }）
   const CHATS_SAVED_EVENT = 'ycs:chats-saved';
+  // 動画の長さ（state.videoDuration）が変わったときに window へ発火するイベント
+  const VIDEO_DURATION_CHANGED_EVENT = 'ycs:video-duration-changed';
 
   const HIGHLIGHT_DB_NAME = 'YCSHighlightDB';
   const HIGHLIGHT_DB_VERSION = 1;
@@ -431,7 +434,12 @@
     if (!state.videoElement) return;
     // 広告のdurationを実動画の長さとして採用しない（#607）
     if (isAdShowing()) return;
+    const previousDuration = state.videoDuration;
     state.videoDuration = state.videoElement.duration || 0;
+    // マーカーや絵文字・拍手の棒の位置は動画の長さで決まるため、変わったら描き直す（#1094）
+    if (state.videoDuration && state.videoDuration !== previousDuration) {
+      window.dispatchEvent(new CustomEvent(VIDEO_DURATION_CHANGED_EVENT));
+    }
 
     if (!state.volumeGraphContainer) return;
     const endTime = state.volumeGraphContainer.querySelector('#vdg-end-time');
@@ -3979,6 +3987,7 @@
         if (chatHeatmapEpoch !== myEpoch) return;
         const bucketSec = CHAT_ONLY_CONFIG.BUCKET_SEC;
         state.chatHeatmapBuckets = buildChatBuckets(chats, state.videoDuration, bucketSec, extraPatterns);
+        state.chatHeatmapDuration = state.videoDuration;
         drawVolumeGraph();
       }
       state.chatHeatmapLoaded = true;
@@ -4003,11 +4012,22 @@
     loadChatForHeatmap();
   }
 
+  /**
+   * 絵文字・拍手の棒が、今の動画の長さと違う長さで作られているか（#1094）。
+   * 動画を移った直後は video 要素が前の動画の長さを返すことがあり、その長さで作った棒は位置がずれる。
+   */
+  function isChatHeatmapStale() {
+    return state.chatHeatmapBuckets.length > 0
+      && state.videoDuration > 0
+      && Math.abs(state.chatHeatmapDuration - state.videoDuration) > 1;
+  }
+
   function resetChatHeatmap() {
     chatHeatmapEpoch++;
     chatHeatmapLoading = false;
     state.chatHeatmapBuckets = [];
     state.chatHeatmapLoaded = false;
+    state.chatHeatmapDuration = 0;
   }
 
   function showTsEditorNotice(text, isWarning = false) {
@@ -5893,6 +5913,8 @@
     saveMarkersToStorage();
   }
 
+  window.addEventListener(VIDEO_DURATION_CHANGED_EVENT, () => drawVolumeGraph());
+
   function graphElementId() {
     return 'volume-dynamics-graph';
   }
@@ -7231,6 +7253,7 @@
   function drawVolumeGraph() {
     if (!state.volumeCtx || !state.volumeCanvas) return;
 
+    if (isChatHeatmapStale()) resetChatHeatmap();
     if (!state.chatHeatmapLoaded) loadChatForHeatmap();
 
     const width = state.volumeCanvas.width / window.devicePixelRatio;
