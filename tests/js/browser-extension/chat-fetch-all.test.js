@@ -28,7 +28,8 @@ const { fetchAllChatReplays } = await import('../../../browser-extension/src/con
 const VIDEO_ID = 'abcdefghijk';
 const PAGE_SIZE = 20;
 
-// continuation は次に読む位置（件目）を表す。時刻の指定があれば、その時刻以降の最初の位置から返す
+// continuation は次に読む位置（件目）を表す。時刻の指定があれば、その時刻以降の最初の位置から返す。
+// 実際のAPIと同じく、continuation の位置より前の時刻を指定しても、前には戻らない
 function mockChatServer(offsets, { onRequest } = {}) {
   globalThis.fetch = vi.fn(async (_url, { body }) => {
     const { continuation, currentPlayerState } = JSON.parse(body);
@@ -36,8 +37,8 @@ function mockChatServer(offsets, { onRequest } = {}) {
     if (override) return override;
     let from = Number(continuation);
     if (currentPlayerState) {
-      from = offsets.findIndex(t => t >= Number(currentPlayerState.playerOffsetMs));
-      if (from < 0) from = offsets.length;
+      const found = offsets.findIndex(t => t >= Number(currentPlayerState.playerOffsetMs));
+      from = Math.max(from, found < 0 ? offsets.length : found);
     }
     const to = from + PAGE_SIZE;
     return {
@@ -108,6 +109,26 @@ describe('fetchAllChatReplays', () => {
     const chats = await fetchAllChatReplays(VIDEO_ID, '0');
 
     expect(chats.map(c => c.message)).toEqual(messages(offsets.length));
+  });
+
+  it('チャットが少なく、1ページ目が複数の区間にまたがっても欠けない', async () => {
+    mocks.state.videoDuration = 6837;
+    const offsets = Array.from({ length: 110 }, (_, i) => i * 60000); // 1分に1件 = 1ページ目が20分ぶん
+    mockChatServer(offsets);
+
+    const chats = await fetchAllChatReplays(VIDEO_ID, '0');
+
+    expect(chats.map(c => c.timestamp)).toEqual(offsets);
+  });
+
+  it('1ページ目が最後の区間まで届いていても、残りを取得する', async () => {
+    mocks.state.videoDuration = 1200;
+    const offsets = Array.from({ length: 25 }, (_, i) => i * 50000);
+    mockChatServer(offsets);
+
+    const chats = await fetchAllChatReplays(VIDEO_ID, '0');
+
+    expect(chats.map(c => c.timestamp)).toEqual(offsets);
   });
 
   it('途中の区間が取得できなければ、欠けたまま返さずエラーにする', async () => {
