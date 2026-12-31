@@ -185,7 +185,7 @@ unzip -l browser-extension/dist/ycs-extension-general-<version>.zip
 
 ```bash
 S=.claude/skills/prepare-extension-release/scripts/cws-publish.mjs
-export CWS_SERVICE_ACCOUNT_KEY=/path/to/outside-repo/cws-service-account.json   # 鍵はリポジトリの外
+# 鍵は ~/.config/cws/service-account.json を読む（別の場所なら CWS_SERVICE_ACCOUNT_KEY=<パス> を付ける）
 
 git fetch --tags                                   # バージョン確認は直近の extension-general-v* タグと比べる
 # 手順4〜6: 版上げ → ビルド → 点検 → ZIP
@@ -212,7 +212,22 @@ node $S status                                     # 審査状態（submittedIte
 3. **IAM と管理 > サービス アカウント**（IAM & Admin > Service accounts）でサービスアカウントを作成する。ロール（権限）の付与は不要
 4. 作成したサービスアカウントの **鍵** タブ（Keys）で **鍵を追加 > 新しい鍵を作成 > JSON**（Add key > Create new key > JSON）を選び、鍵ファイルをダウンロードする
 5. [Chrome Web Store デベロッパーダッシュボード](https://chrome.google.com/webstore/devconsole) の **アカウント（Account）** セクションで、サービスアカウントのメールアドレス（`…@<プロジェクトID>.iam.gserviceaccount.com`）を登録する。パブリッシャーに登録できるサービスアカウントは1つだけ
-6. 鍵ファイルをリポジトリの外（例 `~/.config/ycs/cws-service-account.json`、`chmod 600`）に置き、シェルの設定で `CWS_SERVICE_ACCOUNT_KEY` にそのパスを入れる。鍵はリポジトリ・PR・チャットに貼らない
+6. 鍵ファイルを `~/.config/cws/service-account.json` に置く（スクリプトの既定の場所）。鍵はリポジトリ・PR・チャットに貼らない
+   ```bash
+   mkdir -p ~/.config/cws && chmod 700 ~/.config/cws
+   mv ~/Downloads/<ダウンロードした鍵>.json ~/.config/cws/service-account.json
+   chmod 600 ~/.config/cws/service-account.json
+   ```
 7. `node .claude/skills/prepare-extension-release/scripts/cws-publish.mjs status` が JSON を返せば完了
 
 鍵ファイルは漏れると拡張の更新を乗っ取られる。不要になったら Cloud コンソールで鍵を削除する。
+
+### このプロジェクトでの設定（2026-12-28 時点）
+
+| 項目 | 値 |
+|---|---|
+| GCP プロジェクト | `youtube-comment-search-444010`（YouTube Data API と同じプロジェクトに相乗り） |
+| サービスアカウント | `chrome-web-store@youtube-comment-search-444010.iam.gserviceaccount.com`（ダッシュボード登録済み） |
+| 鍵の置き場所 | 各PCの `~/.config/cws/service-account.json` |
+
+**別のPCで使うとき**：鍵ファイルはPCごとに用意する。鍵ファイルをPC間でコピーせず、上のサービスアカウントの **鍵** タブで新しい JSON 鍵を作って、そのPCの `~/.config/cws/service-account.json` に置く（手順4と6だけ。プロジェクト作成・API有効化・ダッシュボード登録は済んでいる）。使わなくなったPCの鍵は Cloud コンソールで削除する。鍵が無いPCでも、ビルド・点検・ZIP作成と `--dry-run` はできる
