@@ -8629,10 +8629,7 @@
 
     // [開く]ボタンのイベントリスナー
     listContainer.querySelectorAll('.lsp-open-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const videoId = e.target.dataset.videoId;
-        window.location.href = `https://www.youtube.com/watch?v=${videoId}`;
-      });
+      btn.addEventListener('click', () => openYouTubeVideo(btn.dataset.videoId));
     });
 
     startBtn.disabled = false;
