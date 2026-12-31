@@ -167,7 +167,7 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 - `manifest.general.json` を使用
 - background（Service Worker）を持たない
 - 管理者向け機能（tabCapture スキャン、チャット遅延送信、チャットのランキング通知非表示、Google AI概要非表示、Claude API、YCS APIトークン連携）はビルド時に除去される
-- Chrome Web Store に限定公開
+- Chrome Web Store で公開
 
 ### 申請資料の整合チェック（CI）
 
