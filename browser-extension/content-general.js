@@ -4220,6 +4220,8 @@
         if (!state.videoElement || !state.videoDuration) return;
 
         const containerRect = container.getBoundingClientRect();
+        // 横スクロールバー上の操作はマーカー操作にしない
+        if (e.clientY >= containerRect.top + container.clientHeight) return;
         const totalWidth = containerRect.width * getZoomLevel();
         const time = getTimeFromMouseEvent(e);
         const snapSec = getMarkerSnapThresholdSec(totalWidth);
