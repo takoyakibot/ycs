@@ -9,6 +9,7 @@ import { updatePlaylistUI, proceedToNextVideoOrFinish } from './playlist.js';
 import { resetTimestampEditorForVideoChange } from './timestamp-io.js';
 import { isCurrentVideoScanned } from './utils.js';
 import { hideHighlightPanel, isHighlightPanelVisible } from './highlight.js';
+import { resetSubtitlePanelForVideoChange } from './subtitle-panel.js';
 import { handleMessage, handleStorageChange } from './handlers.js';
 import { resetChatHeatmap, handleChatsSaved } from './auto-detect.js';
 import { CHATS_SAVED_EVENT } from './config.js';
@@ -66,7 +67,7 @@ function observePageChanges() {
       state.zoomIndex = 0;
       state.currentSubtitles = [];
       state.currentCaptionTracks = [];
-      state.pageBridgeReady = null;
+      resetSubtitlePanelForVideoChange();
       if (isHighlightPanelVisible()) hideHighlightPanel();
       if (state.mediaElementSource) {
         state.mediaElementSource.disconnect();
@@ -91,7 +92,7 @@ function observePageChanges() {
       state.zoomIndex = 0;
       state.currentSubtitles = [];
       state.currentCaptionTracks = [];
-      state.pageBridgeReady = null;
+      resetSubtitlePanelForVideoChange();
       resetChatHeatmap();
       if (isHighlightPanelVisible()) hideHighlightPanel();
 

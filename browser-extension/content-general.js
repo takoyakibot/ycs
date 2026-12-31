@@ -495,6 +495,7 @@
     }
   }
 
+  // page-bridge.js はページ内移動の後も残るため、読み込みは1回だけでよい（重ねて読み込むと応答や字幕ボタンの操作が重複する）
   function ensurePageBridge() {
     if (state.pageBridgeReady) return state.pageBridgeReady;
     state.pageBridgeReady = new Promise((resolve, reject) => {
@@ -537,7 +538,8 @@
     });
   }
 
-  function fetchTimedText(videoId, lang) {
+  function fetchTimedText(videoId, langCode) {
+    const lang = langCode || 'ja'; // page-bridge.js の既定値と揃える（応答の照合に使う）
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.removeEventListener('message', handler);
@@ -546,6 +548,8 @@
 
       function handler(event) {
         if (event.source !== window || event.data?.type !== 'YCS_TIMEDTEXT_RESPONSE') return;
+        // 並行して取得している別の動画・別の言語の応答は受け取らない
+        if (event.data.videoId !== videoId || event.data.lang !== lang) return;
         window.removeEventListener('message', handler);
         clearTimeout(timeout);
         if (event.data.error) {
