@@ -1,5 +1,5 @@
 import state from './state.js';
-import { CHAT_DB_NAME, CHAT_DB_VERSION, CHAT_STORE_NAME, CHAT_MAX_AGE_DAYS, CHAT_FETCH_VERSION, CHATS_SAVED_EVENT } from './config.js';
+import { CHAT_DB_NAME, CHAT_DB_VERSION, CHAT_STORE_NAME, CHAT_MAX_AGE_DAYS, CHAT_FETCH_VERSION, CHAT_FETCH_SEGMENT_SEC, CHAT_FETCH_CONCURRENCY, CHATS_SAVED_EVENT } from './config.js';
 import { getVideoId, escapeHtml, formatTimestampMsec } from './utils.js';
 import { updateTriggerButtonState } from './ui.js';
 import { hideSubtitlePanel, isSubtitlePanelVisible } from './subtitle-panel.js';
@@ -391,7 +391,7 @@ async function fetchChatData() {
     }
 
     // チャットを取得
-    const chats = await fetchAllChatReplays(continuation);
+    const chats = await fetchAllChatReplays(videoId, continuation);
 
     if (getVideoId() !== videoId) {
       if (statusEl) {
@@ -446,47 +446,93 @@ export async function getChatContinuation(videoId) {
   });
 }
 
-export async function fetchAllChatReplays(initialContinuation, onProgress) {
-  const chats = [];
-  let continuation = initialContinuation;
-  let iterations = 0;
-  const maxIterations = 100; // 安全のため上限を設定
+/**
+ * チャットリプレイを最後まで取得する。
+ * 1ページは数十件しかなく、チャットの多い配信では数千ページになるため、動画を時間で区切って並行に取得する。
+ * 動画の長さが分からないときは、先頭から順に最後まで取得する。
+ */
+export async function fetchAllChatReplays(videoId, initialContinuation, onProgress) {
+  const firstPage = await fetchChatReplayPageWithRetry(initialContinuation);
+  const nextContinuation = getNextContinuation(firstPage);
+  if (!nextContinuation) return parseChatResponse(firstPage);
 
-  while (continuation && iterations < maxIterations) {
-    iterations++;
+  const segmentMs = CHAT_FETCH_SEGMENT_SEC * 1000;
+  const segmentCount = Math.max(1, Math.ceil((state.videoDuration || 0) * 1000 / segmentMs));
+  const results = new Array(segmentCount);
+  let nextSegment = 0;
+  let count = 0;
+  let aborted = false;
 
+  function reportProgress(added) {
+    count += added;
     const statusEl = chatSearchPanel?.querySelector('#csp-status');
-    if (statusEl) {
-      statusEl.textContent = `チャットを取得中... (${chats.length}件)`;
-    }
-    if (onProgress) onProgress(chats.length);
-
-    const response = await fetchChatReplayPageWithRetry(continuation);
-
-    const newChats = parseChatResponse(response);
-    chats.push(...newChats);
-
-    // 次のcontinuationを取得
-    continuation = getNextContinuation(response);
-
-    // レート制限対策
-    await new Promise(resolve => setTimeout(resolve, 100));
+    if (statusEl) statusEl.textContent = `チャットを取得中... (${count}件)`;
+    if (onProgress) onProgress(count);
   }
 
-  return chats;
+  async function fetchSegment(index) {
+    const startMs = index * segmentMs;
+    // 動画の長さより後の時刻のチャットもあるため、最後の区間は終わりを決めない
+    const endMs = index === segmentCount - 1 ? Infinity : startMs + segmentMs;
+    const chats = [];
+    const seen = new Set();
+    let response = index === 0 ? firstPage : await fetchChatReplayPageWithRetry(nextContinuation, startMs);
+
+    while (!aborted) {
+      if (getVideoId() !== videoId) throw new Error('動画が変更されたため取得を中断しました');
+
+      // 隣の区間と重複しないよう、この区間の時刻のものだけを残す
+      const pageChats = parseChatResponse(response)
+        .filter(chat => (index === 0 || chat.timestamp >= startMs) && chat.timestamp < endMs);
+      chats.push(...pageChats);
+      reportProgress(pageChats.length);
+
+      const continuation = getNextContinuation(response);
+      if (!continuation || getLastOffsetMs(response) >= endMs) break;
+      // 同じページを指し続けると終わらないため、欠けたものとしてエラーにする
+      if (seen.has(continuation)) throw new Error('チャットを最後まで取得できませんでした');
+      seen.add(continuation);
+      response = await fetchChatReplayPageWithRetry(continuation);
+    }
+    results[index] = chats;
+  }
+
+  async function runWorker() {
+    try {
+      while (!aborted && nextSegment < segmentCount) {
+        await fetchSegment(nextSegment++);
+      }
+    } catch (error) {
+      aborted = true; // 1つでも欠けたら使わないため、ほかの区間の取得も止める
+      throw error;
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CHAT_FETCH_CONCURRENCY, segmentCount) }, runWorker));
+
+  return results.flat();
+}
+
+function getLastOffsetMs(response) {
+  const actions = response?.continuationContents?.liveChatContinuation?.actions || [];
+  return actions.reduce(
+    (max, action) => Math.max(max, parseInt(action?.replayChatItemAction?.videoOffsetTimeMsec) || 0),
+    0
+  );
 }
 
 // 途中のページで失敗したまま終えると、欠けたチャットが取得済みとして保存される。やり直しても駄目ならエラーにする
-async function fetchChatReplayPageWithRetry(continuation, retries = 2) {
+async function fetchChatReplayPageWithRetry(continuation, offsetMs = null, retries = 2) {
   for (let attempt = 0; ; attempt++) {
-    const response = await fetchChatReplayPage(continuation);
+    const response = await fetchChatReplayPage(continuation, offsetMs);
     if (response) return response;
     if (attempt >= retries) throw new Error('チャットを最後まで取得できませんでした');
     await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
   }
 }
 
-async function fetchChatReplayPage(continuation) {
+// offsetMs を渡すと、その時刻以降のページを取得する
+async function fetchChatReplayPage(continuation, offsetMs) {
   try {
     const response = await fetch('https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', {
       method: 'POST',
@@ -500,7 +546,8 @@ async function fetchChatReplayPage(continuation) {
             clientVersion: '2.20231219.04.00'
           }
         },
-        continuation: continuation
+        continuation: continuation,
+        ...(offsetMs !== null && { currentPlayerState: { playerOffsetMs: String(offsetMs) } })
       })
     });
 
