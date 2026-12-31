@@ -48,6 +48,20 @@ export function hideSubtitlePanel() {
   updateTriggerButtonState();
 }
 
+/** 動画が変わったとき、前の動画の字幕の表示を消してパネルを閉じる（開き直すと新しい動画の字幕を取得する） */
+export function resetSubtitlePanelForVideoChange() {
+  if (!subtitlePanel) return;
+  if (subtitlePanelVisible) hideSubtitlePanel();
+
+  subtitlePanel.querySelector('#stp-lang-select').innerHTML = '<option value="">字幕トラックを読み込み中...</option>';
+  subtitlePanel.querySelector('#stp-fetch-btn').disabled = true;
+  subtitlePanel.querySelector('#stp-search-input').value = '';
+  const statusEl = subtitlePanel.querySelector('#stp-status');
+  statusEl.textContent = '字幕トラックを読み込み中...';
+  statusEl.classList.remove('loading');
+  subtitlePanel.querySelector('#stp-results').innerHTML = '<div class="stp-empty">字幕がここに表示されます</div>';
+}
+
 export function isSubtitlePanelVisible() {
   return subtitlePanelVisible;
 }
@@ -275,6 +289,7 @@ export async function fetchSubtitleTracks(videoId) {
   try {
     // ページコンテキストのytInitialPlayerResponseから字幕トラックデータを取得
     const captionTracks = await getCaptionTracksFromPage();
+    if (getVideoId() !== videoId) return; // 取得中に別の動画へ移った
     state.currentCaptionTracks = captionTracks;
 
     if (selectEl) {
@@ -313,6 +328,7 @@ export async function fetchSubtitleTracks(videoId) {
     // トラックが見つかったら自動で字幕を取得
     await fetchSubtitleContent(videoId);
   } catch (error) {
+    if (getVideoId() !== videoId) return;
     console.error('字幕トラック取得エラー:', error);
     if (statusEl) {
       statusEl.textContent = 'エラー: ' + error.message;
@@ -342,7 +358,9 @@ async function fetchSubtitleContent(videoId) {
     const selectedLang = selectEl?.value || 'ja';
 
     // InnerTube player APIで最新のbaseUrlを取得してtimedtextをfetch
-    state.currentSubtitles = await fetchTimedText(videoId, selectedLang);
+    const subtitles = await fetchTimedText(videoId, selectedLang);
+    if (getVideoId() !== videoId) return; // 取得中に別の動画へ移った
+    state.currentSubtitles = subtitles;
 
     if (statusEl) {
       statusEl.textContent = `${state.currentSubtitles.length}件の字幕を取得しました`;
@@ -354,13 +372,14 @@ async function fetchSubtitleContent(videoId) {
     // サーバーに自動送信
     sendSubtitlesToServer(videoId, selectedLang, state.currentSubtitles);
   } catch (error) {
+    if (getVideoId() !== videoId) return;
     console.error('字幕取得エラー:', error);
     if (statusEl) {
       statusEl.textContent = 'エラー: ' + error.message;
       statusEl.classList.remove('loading');
     }
   } finally {
-    if (fetchBtn) fetchBtn.disabled = false;
+    if (fetchBtn && getVideoId() === videoId) fetchBtn.disabled = false;
   }
 }
 

@@ -544,6 +544,7 @@
     }
   }
 
+  // page-bridge.js はページ内移動の後も残るため、読み込みは1回だけでよい（重ねて読み込むと応答や字幕ボタンの操作が重複する）
   function ensurePageBridge() {
     if (state.pageBridgeReady) return state.pageBridgeReady;
     state.pageBridgeReady = new Promise((resolve, reject) => {
@@ -586,7 +587,8 @@
     });
   }
 
-  function fetchTimedText(videoId, lang) {
+  function fetchTimedText(videoId, langCode) {
+    const lang = langCode || 'ja'; // page-bridge.js の既定値と揃える（応答の照合に使う）
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         window.removeEventListener('message', handler);
@@ -595,6 +597,8 @@
 
       function handler(event) {
         if (event.source !== window || event.data?.type !== 'YCS_TIMEDTEXT_RESPONSE') return;
+        // 並行して取得している別の動画・別の言語の応答は受け取らない
+        if (event.data.videoId !== videoId || event.data.lang !== lang) return;
         window.removeEventListener('message', handler);
         clearTimeout(timeout);
         if (event.data.error) {
@@ -2158,6 +2162,20 @@
     updateTriggerButtonState();
   }
 
+  /** 動画が変わったとき、前の動画の字幕の表示を消してパネルを閉じる（開き直すと新しい動画の字幕を取得する） */
+  function resetSubtitlePanelForVideoChange() {
+    if (!subtitlePanel) return;
+    if (subtitlePanelVisible) hideSubtitlePanel();
+
+    subtitlePanel.querySelector('#stp-lang-select').innerHTML = '<option value="">字幕トラックを読み込み中...</option>';
+    subtitlePanel.querySelector('#stp-fetch-btn').disabled = true;
+    subtitlePanel.querySelector('#stp-search-input').value = '';
+    const statusEl = subtitlePanel.querySelector('#stp-status');
+    statusEl.textContent = '字幕トラックを読み込み中...';
+    statusEl.classList.remove('loading');
+    subtitlePanel.querySelector('#stp-results').innerHTML = '<div class="stp-empty">字幕がここに表示されます</div>';
+  }
+
   function isSubtitlePanelVisible() {
     return subtitlePanelVisible;
   }
@@ -2385,6 +2403,7 @@
     try {
       // ページコンテキストのytInitialPlayerResponseから字幕トラックデータを取得
       const captionTracks = await getCaptionTracksFromPage();
+      if (getVideoId() !== videoId) return; // 取得中に別の動画へ移った
       state.currentCaptionTracks = captionTracks;
 
       if (selectEl) {
@@ -2423,6 +2442,7 @@
       // トラックが見つかったら自動で字幕を取得
       await fetchSubtitleContent(videoId);
     } catch (error) {
+      if (getVideoId() !== videoId) return;
       console.error('字幕トラック取得エラー:', error);
       if (statusEl) {
         statusEl.textContent = 'エラー: ' + error.message;
@@ -2452,7 +2472,9 @@
       const selectedLang = selectEl?.value || 'ja';
 
       // InnerTube player APIで最新のbaseUrlを取得してtimedtextをfetch
-      state.currentSubtitles = await fetchTimedText(videoId, selectedLang);
+      const subtitles = await fetchTimedText(videoId, selectedLang);
+      if (getVideoId() !== videoId) return; // 取得中に別の動画へ移った
+      state.currentSubtitles = subtitles;
 
       if (statusEl) {
         statusEl.textContent = `${state.currentSubtitles.length}件の字幕を取得しました`;
@@ -2464,13 +2486,14 @@
       // サーバーに自動送信
       sendSubtitlesToServer(videoId, selectedLang, state.currentSubtitles);
     } catch (error) {
+      if (getVideoId() !== videoId) return;
       console.error('字幕取得エラー:', error);
       if (statusEl) {
         statusEl.textContent = 'エラー: ' + error.message;
         statusEl.classList.remove('loading');
       }
     } finally {
-      if (fetchBtn) fetchBtn.disabled = false;
+      if (fetchBtn && getVideoId() === videoId) fetchBtn.disabled = false;
     }
   }
 
@@ -9595,7 +9618,7 @@
         state.zoomIndex = 0;
         state.currentSubtitles = [];
         state.currentCaptionTracks = [];
-        state.pageBridgeReady = null;
+        resetSubtitlePanelForVideoChange();
         if (isHighlightPanelVisible()) hideHighlightPanel();
         if (state.mediaElementSource) {
           state.mediaElementSource.disconnect();
@@ -9620,7 +9643,7 @@
         state.zoomIndex = 0;
         state.currentSubtitles = [];
         state.currentCaptionTracks = [];
-        state.pageBridgeReady = null;
+        resetSubtitlePanelForVideoChange();
         resetChatHeatmap();
         if (isHighlightPanelVisible()) hideHighlightPanel();
 

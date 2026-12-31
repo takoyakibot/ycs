@@ -491,16 +491,16 @@
       const lang = event.data.lang || 'ja';
 
       if (!videoId) {
-        window.postMessage({ type: 'YCS_TIMEDTEXT_RESPONSE', error: 'videoIdが指定されていません' }, '*');
+        window.postMessage({ type: 'YCS_TIMEDTEXT_RESPONSE', videoId, lang, error: 'videoIdが指定されていません' }, '*');
         return;
       }
 
       getTimedTextViaPlayer(videoId, lang)
         .then(segments => {
-          window.postMessage({ type: 'YCS_TIMEDTEXT_RESPONSE', segments }, '*');
+          window.postMessage({ type: 'YCS_TIMEDTEXT_RESPONSE', videoId, lang, segments }, '*');
         })
         .catch(err => {
-          window.postMessage({ type: 'YCS_TIMEDTEXT_RESPONSE', error: err.message }, '*');
+          window.postMessage({ type: 'YCS_TIMEDTEXT_RESPONSE', videoId, lang, error: err.message }, '*');
         });
     }
 
