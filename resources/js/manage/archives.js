@@ -119,7 +119,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 });
                 html += paginationButtons;
 
-                resultsContainer.innerHTML = DOMPurify.sanitize(html);
+                // DOMPurify は既定で target を取り除くため、新規タブで開くリンク用に許可する
+                resultsContainer.innerHTML = DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
 
                 if (scrollToTop) {
                     // スクロールするのは window ではなくレイアウトの <main>（body は overflow-hidden）

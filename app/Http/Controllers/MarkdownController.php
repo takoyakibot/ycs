@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Support\Facades\File;
 use League\CommonMark\CommonMarkConverter;
+use League\CommonMark\Extension\ExternalLink\ExternalLinkExtension;
 
 class MarkdownController extends Controller
 {
@@ -36,7 +37,15 @@ class MarkdownController extends Controller
         $markdownContent = File::get($filePath);
 
         // MarkdownをHTMLに変換
-        $converter = new CommonMarkConverter(['html_input' => 'strip']);
+        // 外部サイトへのリンクは新規タブで開く（サイト内リンクは同じタブのまま）
+        $converter = new CommonMarkConverter([
+            'html_input' => 'strip',
+            'external_link' => [
+                'internal_hosts' => 'ycs.alpacasandbag.jp', // Markdown内のサイト内リンクは本番URLで書いている
+                'open_in_new_window' => true,
+            ],
+        ]);
+        $converter->getEnvironment()->addExtension(new ExternalLinkExtension);
 
         return $converter->convertToHtml($markdownContent);
     }
