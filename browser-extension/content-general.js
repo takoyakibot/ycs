@@ -147,7 +147,7 @@
   const CHAT_MAX_AGE_DAYS = 30;
   // 保存したチャットの取得方法の版。印のない・古い版のデータは、別の動画のチャット（0be733f で修正）や
   // 途中で欠けたチャットの可能性があるため使わず、取り直す。取得の誤りを直したときは上げること
-  const CHAT_FETCH_VERSION = 3;
+  const CHAT_FETCH_VERSION = 4;
   // チャットの取得を分ける区間の長さ（秒）と、同時に取得する区間の数
   const CHAT_FETCH_SEGMENT_SEC = 300;
   const CHAT_FETCH_CONCURRENCY = 6;
@@ -672,8 +672,12 @@
 
     const segmentMs = CHAT_FETCH_SEGMENT_SEC * 1000;
     const segmentCount = Math.max(1, Math.ceil((state.videoDuration || 0) * 1000 / segmentMs));
-    const results = new Array(segmentCount);
-    let nextSegment = 0;
+    // 時刻を指定しても、nextContinuation の位置（1ページ目の終わり）より前には戻れない。
+    // チャットが少ないと1ページ目が何区間ぶんにも及ぶため、そこまでを先頭の区間にまとめて順に読む
+    const headSegmentCount = Math.min(segmentCount, Math.floor(getLastOffsetMs(firstPage) / segmentMs) + 1);
+    const segmentIndexes = [0];
+    for (let i = headSegmentCount; i < segmentCount; i++) segmentIndexes.push(i);
+    const results = new Array(segmentCount).fill([]);
     let count = 0;
     let aborted = false;
 
@@ -685,7 +689,8 @@
     async function fetchSegment(index) {
       const startMs = index * segmentMs;
       // 動画の長さより後の時刻のチャットもあるため、最後の区間は終わりを決めない
-      const endMs = index === segmentCount - 1 ? Infinity : startMs + segmentMs;
+      const endIndex = index === 0 ? headSegmentCount : index + 1;
+      const endMs = endIndex === segmentCount ? Infinity : endIndex * segmentMs;
       const chats = [];
       const seen = new Set();
       let response = index === 0 ? firstPage : await fetchChatReplayPageWithRetry(nextContinuation, startMs);
@@ -711,8 +716,8 @@
 
     async function runWorker() {
       try {
-        while (!aborted && nextSegment < segmentCount) {
-          await fetchSegment(nextSegment++);
+        while (!aborted && segmentIndexes.length > 0) {
+          await fetchSegment(segmentIndexes.shift());
         }
       } catch (error) {
         aborted = true; // 1つでも欠けたら使わないため、ほかの区間の取得も止める
@@ -720,7 +725,7 @@
       }
     }
 
-    await Promise.all(Array.from({ length: Math.min(CHAT_FETCH_CONCURRENCY, segmentCount) }, runWorker));
+    await Promise.all(Array.from({ length: Math.min(CHAT_FETCH_CONCURRENCY, segmentIndexes.length) }, runWorker));
 
     return results.flat();
   }
