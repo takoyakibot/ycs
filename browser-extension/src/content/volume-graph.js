@@ -127,24 +127,28 @@ export function createVolumeGraph() {
         min-height: 40px;
         overflow-x: scroll;
         overflow-y: hidden;
+        /* YouTube の html[dark] から scrollbar-color を継承すると ::-webkit-scrollbar が無視され、
+           macOS ではスクロール中しかバーが出なくなるため、auto に戻す */
+        scrollbar-color: auto;
+        scrollbar-width: auto;
       }
 
       .vdg-canvas-container::-webkit-scrollbar {
-        height: 6px;
+        height: 10px;
       }
 
       .vdg-canvas-container::-webkit-scrollbar-track {
         background: #1a1a1a;
-        border-radius: 3px;
+        border-radius: 5px;
       }
 
       .vdg-canvas-container::-webkit-scrollbar-thumb {
-        background: #444;
-        border-radius: 3px;
+        background: #888;
+        border-radius: 5px;
       }
 
       .vdg-canvas-container::-webkit-scrollbar-thumb:hover {
-        background: #555;
+        background: #aaa;
       }
 
       .vdg-canvas-wrapper {

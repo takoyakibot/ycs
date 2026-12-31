@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "歌枠タイムスタンプ検出",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "x_edition": "general",
   "description": "歌枠アーカイブの曲目タイムスタンプ作成を支援。音量とチャットの拍手から曲の開始位置を検出し、字幕から曲名候補を表示。動画上のエディタで編集・コピーできます",
   "permissions": [
