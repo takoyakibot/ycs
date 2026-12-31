@@ -6496,6 +6496,9 @@
       </div>
     </div>
   `;
+    {
+      state.volumeGraphContainer.querySelector('.vdg-title').textContent += '（管理者版）';
+    }
 
     state.volumeCanvas = state.volumeGraphContainer.querySelector('#volume-canvas');
     if (state.volumeCanvas) {
@@ -9068,6 +9071,22 @@
     <button class="ycs-btn" id="ycs-trigger-btn" title="タイムスタンプ検出グラフを表示/非表示">YCS</button>
     ${`
     <style>
+      /* 一般版と同時に読み込んでも見分けられるようにする。一般版も同じ id と .ycs-btn を使い、
+         互いの <style> が効き合うため、管理者版だけのクラスで指定する */
+      #ycs-button-container.ycs-admin .ycs-btn:not(.active) {
+        background: linear-gradient(135deg, #f57c00 0%, #e65100 100%);
+      }
+      #ycs-button-container.ycs-admin #ycs-trigger-btn {
+        flex-direction: column;
+        line-height: 1.1;
+      }
+      #ycs-button-container.ycs-admin .ycs-edition-label {
+        font-size: 9px;
+      }
+      /* 一般版のボタンがあるときは、重ならないよう左にずらす */
+      body:has(> #ycs-button-container:not(.ycs-admin)) > #ycs-button-container.ycs-admin {
+        right: 64px;
+      }
       #ycs-list-btn {
         font-size: 16px;
       }
@@ -9103,6 +9122,11 @@
     });
 
     {
+      buttonContainer.classList.add('ycs-admin');
+      const triggerBtn = buttonContainer.querySelector('#ycs-trigger-btn');
+      triggerBtn.title += '（管理者版）';
+      triggerBtn.insertAdjacentHTML('beforeend', '<span class="ycs-edition-label">管理</span>');
+
       // リストボタンのイベント
       buttonContainer.querySelector('#ycs-list-btn')?.addEventListener('click', () => {
         toggleListScanPanel();

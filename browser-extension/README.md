@@ -151,6 +151,7 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 - tabCapture による音声キャプチャ、Claude API 毒性チェック、YCS API 連携（トークン認証）等
 - ストアには出さず、ZIP を GitHub Releases に置く。`manifest.json` のバージョンを上げて `develop` にマージし、同じ番号のタグ（`extension-admin-v0.1.0` など）を push すると CI が作る。手元で作るときは `npm run build && scripts/package-admin.sh`
 - 使う人への案内は [WHISPER.md](WHISPER.md)
+- 一般版と同時に読み込んでも見分けられるよう、名前に「（管理者版）」を付け、アイコンと動画ページのボタンをオレンジにしている
 
 ### 一般版
 - `manifest.general.json` を使用
@@ -213,7 +214,9 @@ browser-extension/
 │   ├── edition.js             # エディション判定（管理者版: false）
 │   └── edition-general.js     # エディション判定（一般版: true）
 ├── icons/
-│   └── icon.svg               # アイコン（SVG原本）
+│   ├── icon.svg               # アイコン（SVG原本）
+│   ├── icon{16,48,128}.png    # 一般版のアイコン
+│   └── admin/                 # 管理者版のアイコン（一般版の白地を #ff9800 にしたもの）
 └── README.md
 ```
 

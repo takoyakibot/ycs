@@ -597,6 +597,9 @@ export function createVolumeGraph() {
       </div>
     </div>
   `;
+  if (!IS_GENERAL_EDITION) {
+    state.volumeGraphContainer.querySelector('.vdg-title').textContent += '（管理者版）';
+  }
 
   state.volumeCanvas = state.volumeGraphContainer.querySelector('#volume-canvas');
   if (state.volumeCanvas) {
