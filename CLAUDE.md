@@ -49,6 +49,21 @@ php artisan test tests/Feature/SongControllerTest.php::test_specific_method  # R
 
 ## Architecture
 
+### サイトと拡張の切り分け
+
+このリポジトリにはサイト（Laravel）とブラウザ拡張（`browser-extension/`）が同居している。指示にどちらの話か書かれていないときは、まずこの表で当たりを付ける。表は場所の目安で、仕様は必ずコードで確認する。
+
+| 言葉 | 場所 |
+|---|---|
+| グラフ、自動検出、マーカー、タイムスタンプエディタ、チャット遅延送信 | 拡張だけ。サイトの調査は不要（`resources/views/extension/intro.blade.php` は拡張の紹介ページ） |
+| ハイライト、文字起こし | 画面は拡張だけ。判定・保存のAPIはサイト（`routes/api.php` の `extension/*`） |
+| 正規化、楽曲マスタ、紐付け、分解、点検、チャンネル管理、表示/非表示 | サイト |
+| 字幕、曲名候補、スキャン | 両方にある。スキャンは、拡張では音量の解析、サイトでは分解画面の対象の洗い出し。文脈で決まらなければユーザーに聞く |
+
+- 拡張は管理者版（`browser-extension/src/content/index.js`）と一般版（同 `index-general.js`）に分かれ、多くのモジュールを共有する
+- 拡張の機能一覧は `browser-extension/README.md`
+- この表には場所だけを書き、仕様は書かない。機能の置き場所が変わったときに直す
+
 ### Core Data Flow
 
 1. YouTube API → `RefreshArchiveService` → archives + ts_items tables
