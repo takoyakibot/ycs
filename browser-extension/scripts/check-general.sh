@@ -12,7 +12,8 @@
 #   ② 点検スクリプト（inspect-general.sh）で NG が出ない
 #   ③ general-surface.json（権限・通信先・保存するもの）がビルド結果と一致する。
 #      PR でこれが変わったら、store-listing.md かプライバシーポリシーも直す（不要なら extension:no-docs-change ラベル）
-#   ④ 一般版のパッケージに入るファイルが変わったら CHANGELOG.general.md も直す（不要なら extension:no-changelog ラベル）
+#   ④ 管理者版と一般版のバージョンが同じで、CHANGELOG.md にその節がある。
+#      拡張に入るファイルが変わったら、バージョンも上げる（不要なら extension:no-changelog ラベル）
 
 set -u
 cd "$(dirname "$0")/.."
@@ -69,24 +70,10 @@ if [ -n "$BASE" ]; then
       ng "general-surface.json が変わったのに store-listing.md もプライバシーポリシーも変わっていない。資料を見直す（直す必要がなければ PR に extension:no-docs-change ラベルを付け、理由を PR 本文に書く）"
     fi
   fi
-
-  echo "== ④ 変更履歴"
-  PACKAGE_INPUTS=(
-    browser-extension/content-general.js browser-extension/popup-general.js browser-extension/popup-general.html
-    browser-extension/page-bridge.js browser-extension/manifest.general.json
-    browser-extension/icons/icon16.png browser-extension/icons/icon48.png browser-extension/icons/icon128.png
-  )
-  if ! changed_in_pr "${PACKAGE_INPUTS[@]}"; then
-    echo "[OK] 一般版のパッケージは変わっていない"
-  elif changed_in_pr browser-extension/CHANGELOG.general.md; then
-    echo "[OK] CHANGELOG.general.md が更新されている"
-  elif has_label extension:no-changelog; then
-    echo "[OK] extension:no-changelog ラベルで変更履歴不要と明示されている"
-  else
-    git -C "$ROOT" diff --stat "$BASE" HEAD -- "${PACKAGE_INPUTS[@]}"
-    ng "一般版のパッケージが変わったのに CHANGELOG.general.md が更新されていない（利用者から見て変化がなければ PR に extension:no-changelog ラベルを付ける）"
-  fi
 fi
+
+echo "== ④ バージョンと変更履歴"
+node scripts/version.mjs check ${BASE:+"$BASE"} || NG=1
 
 echo
 if [ $NG -eq 0 ]; then echo "結果: OK"; else echo "結果: NG あり"; fi

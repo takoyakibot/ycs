@@ -4350,7 +4350,7 @@
   }
 
   /**
-   * 【管理者版のみ】文字起こしの空耳の定型文の除去と、歌詞（文字起こし・字幕）での検索（#1082）
+   * 文字起こしの空耳の定型文の除去（管理者版）と、歌詞（文字起こし・字幕）でのGoogle検索のURL（#1082）
    */
 
   // Whisper が前奏や無音で出力する、実際には歌われていない定型文。
@@ -5592,9 +5592,10 @@
   }
 
   /**
-   * 【管理者版のみ】「候補」の隣の「検索」ボタン: その位置の歌詞でGoogle検索を開く
+   * 「候補」の隣の「検索」ボタン: その位置の歌詞でGoogle検索を開く
    *
-   * 歌詞は字幕から、字幕がなければ保存済みの文字起こしから取る。Googleに送られるのは押したときだけ。
+   * 歌詞は字幕から取る。管理者版では、字幕がなければ保存済みの文字起こしを使う。
+   * Googleに送られるのは押したときだけ。
    */
 
   const MIN_LYRICS_LENGTH = 10;
@@ -5613,9 +5614,11 @@
     let text = '';
     let message = 'この位置の歌詞がありません。字幕がない動画では、先に「候補」から文字起こしをしてください';
     try {
-      // 字幕がない・取得できないときは、文字起こしで補う
-      text = await getSubtitleTextForPosition(videoId, sec).catch(() => '');
-      if (!isEnough(text)) text = await fetchSavedLyrics(videoId, sec);
+      if (IS_GENERAL_EDITION) ; else {
+        // 字幕がない・取得できないときは、文字起こしで補う
+        text = await getSubtitleTextForPosition(videoId, sec).catch(() => '');
+        if (!isEnough(text)) text = await fetchSavedLyrics(videoId, sec);
+      }
     } catch (error) {
       message = 'エラー: ' + error.message;
     }
@@ -5633,7 +5636,7 @@
     }
   }
 
-  /** 各行の「候補」の隣にボタンを足す（一般版の成果物に残さないため、一覧のHTMLとは別に追加する） */
+  /** 各行の「候補」の隣にボタンを足す */
   function addSearchButtons(listEl) {
     listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
       const btn = document.createElement('button');
@@ -5721,8 +5724,8 @@
 
     {
       addTranscribeButton(listEl);
-      addSearchButtons(listEl);
     }
+    addSearchButtons(listEl);
 
     listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
       row.addEventListener('click', (e) => {

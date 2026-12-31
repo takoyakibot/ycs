@@ -24,6 +24,7 @@
   ],
   "network": {
     "urls": [
+      "https://www.google.com/search",
       "https://www.youtube.com/watch",
       "https://www.youtube.com/youtubei/v1/get_transcript",
       "https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay",

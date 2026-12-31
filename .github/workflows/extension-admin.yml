@@ -51,5 +51,9 @@ jobs:
 
           アカウントなしで使える一般版は https://ycs.alpacasandbag.jp/extension から入れられます。
           NOTES
+          # 前回公開したバージョンより後の変更点をまとめてリリースノートにする（ストアに出さないバージョンもあるため）
+          PREV=$(git ls-remote --tags --refs origin 'extension-admin-v*' | sed 's|.*-v||' | grep -vxF "$VERSION" | sort -V | tail -1 || true)
+          echo >> notes.md
+          node browser-extension/scripts/version.mjs notes admin "$PREV" >> notes.md
           gh release create "$GITHUB_REF_NAME" "ycs-extension-admin-${VERSION}.zip" \
             --title "歌枠タイムスタンプ検出（管理者版） ${VERSION}" --notes-file notes.md

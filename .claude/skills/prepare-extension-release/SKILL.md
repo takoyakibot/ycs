@@ -18,7 +18,7 @@ argument-hint: "[--version <x.y.z>]"
 | `browser-extension/store-listing.md` | ストア掲載情報と、デベロッパーダッシュボードの申請フォームに貼る内容（単一用途・権限の理由・データ使用の申告）。ダッシュボードの入力欄と1対1で対応させる |
 | `resources/lang/ja/extensionPrivacyPolicy.md` | `/extension/privacy` で公開されるプライバシーポリシー。ストア登録時にこのURLを入力する |
 | `browser-extension/store-assets/store-icon-128.png` | ダッシュボードにアップロードするストアアイコン（128x128、絵柄は中央96x96・周囲16pxは透明）。`icons/icon.svg` を変えたら作り直す |
-| `browser-extension/CHANGELOG.general.md` | 一般版のバージョンごとの変更点（ユーザー向けの言葉で書く）。無ければ作る |
+| `browser-extension/CHANGELOG.md` | 管理者版・一般版共通の、バージョンごとの変更点（ユーザー向けの言葉で書く）。管理者版だけの項目は先頭に「【管理者版】」を付ける |
 
 ## 方針（オーナー判断済み）
 
@@ -48,10 +48,10 @@ argument-hint: "[--version <x.y.z>]"
 ## 2つの使い方
 
 - **申請準備**：ストアに出すとき。下の「手順」をすべて行う
-- **差分更新**：一般版に効く変更を含むPRのたびに行う（CLAUDE.md のルール。ユーザーの指示を待たない）。資料を常に実装と揃えておき、申請時の作業をバージョンの引き上げとタグ打ちだけにするため
+- **差分更新**：一般版に効く変更を含むPRのたびに行う（CLAUDE.md のルール。ユーザーの指示を待たない）。資料を常に実装と揃えておき、申請時の作業を提出とタグ打ちだけにするため
   - 手順2（ビルド・点検）、2.5（サーバー側の扱いが変わった場合）、3（機能の棚卸し）、5（資料の更新）、6（ZIP）を、作業中のブランチの中で行う。専用ブランチは作らない
-  - 手順4のバージョン引き上げはしない。`CHANGELOG.general.md` には、未公開の変更を溜める見出しに追記する。一度も公開していない間は（`extension-general-v*` タグが無い間は）初回公開の見出しにそのまま足す。公開後は `## 未公開` の見出しを作って溜め、申請時にバージョン番号の見出しへ改める
-  - 内部的な修正（利用者から見た振る舞いが変わらないもの）は CHANGELOG に書かなくてよい。ただし点検は毎回通す
+  - バージョンは管理者版と一般版で共通。手順4に従って `manifest.json` と `manifest.general.json` を同じ番号に上げ、`CHANGELOG.md` に `## <version>` の節を足す。管理者版だけの変更でも両方を上げる
+  - 内部的な修正（利用者から見た振る舞いが変わらないもの）は、`extension:no-changelog` ラベルを付ければバージョンも CHANGELOG も変えなくてよい。ただし点検は毎回通す
   - PR本文に点検結果の要約と、資料をどう直したか（直す必要がなかった場合はその理由）を書く
   - 仕上げに `browser-extension/scripts/check-general.sh origin/develop` を手元で通す。CI の必須チェック「Extension (general)」と同じもので、これが落ちる PR はマージできない
 
@@ -64,7 +64,7 @@ argument-hint: "[--version <x.y.z>]"
 | ① ビルド済みファイルがソースと一致しない | `browser-extension/build.sh` を実行し、`content.js` / `content-general.js` / `popup-general.*` もコミットする |
 | ② 点検スクリプトで NG | 下の「手順 2」の読み方に従って直す |
 | ③ `general-surface.json` と食い違う | 権限・通信先・保存するもの（chrome.storage のキー、IndexedDB）が変わった合図。store-listing.md のデータ使用の申告・権限の理由と、プライバシーポリシーを見直してから `node browser-extension/scripts/general-surface.mjs --write` で更新する。見直した結果どちらも直す必要がなければ、PR に `extension:no-docs-change` ラベルを付け、理由を PR 本文に書く |
-| ④ CHANGELOG が更新されていない | 一般版のパッケージ（`content-general.js` / `popup-general.*` / `page-bridge.js` / `manifest.general.json` / アイコン）が変わった PR で `CHANGELOG.general.md` が変わっていない。利用者から見て変化がなければ `extension:no-changelog` ラベルを付ける |
+| ④ バージョンと変更履歴 | 両版の manifest のバージョンが違う、`CHANGELOG.md` にその節がない、または拡張に入るファイルが変わったのにバージョンが上がっていない。両方の manifest を同じ番号に上げて節を足す。上がっていないだけで、利用者から見て変化がなければ `extension:no-changelog` ラベルを付ける |
 
 CI が見ているのは「権限・通信先・保存するものの一覧が変わったか」と「資料ファイルに差分があるか」だけで、資料の中身が正しいかは判定できない。一覧が変わらない変更（同じ通信先に送る内容が増えた、など）も拾えない。送るデータや保存するデータの中身が変わる変更では、CI が緑でもプライバシーポリシーを読み直す。
 
@@ -123,7 +123,7 @@ NG を直したら、ビルドと点検をやり直して NG が消えるまで�
 - 初回は `manifest.general.json` の現在値のままでよい
 - ストアのタイトルと概要は manifest の `name` と `description` がそのまま使われ、ダッシュボードでは編集できない。掲載名や概要を変えたいときは manifest を直す。`name` に付いている「（一般版）」はストア利用者には意味が通じにくいので、初回公開時は公開名をユーザーに確認する
 - 更新時は前回タグより必ず上げる（Store は同じかより低いバージョンのアップロードを拒否する）。バグ修正のみならパッチ、機能追加ならマイナー。`--version` 指定があればそれに従う
-- `manifest.general.json` の `version` を書き換え、`CHANGELOG.general.md` に項目を追加する
+- `manifest.json` と `manifest.general.json` の `version` を同じ番号に書き換え、`CHANGELOG.md` に節を追加する。変更のたびに上げているので、申請時は `develop` の番号をそのまま使えばよい（前回の公開から番号が飛んでもよい）
 
 ### 5. 資料を更新する
 
