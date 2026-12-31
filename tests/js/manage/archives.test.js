@@ -43,3 +43,38 @@ describe('アーカイブ管理のページ移動', () => {
         expect(main.scrollTop).toBe(500);
     });
 });
+
+describe('アーカイブ一覧のYouTubeリンク', () => {
+    it('サムネイルとタイムスタンプのリンクは、無害化した後も新規タブ指定が残る', async () => {
+        vi.resetModules();
+        get.mockReset().mockResolvedValue({
+            data: {
+                data: [{
+                    id: '1',
+                    video_id: 'abcdefghijk',
+                    title: 'テスト',
+                    is_display: 1,
+                    ts_items: [{ id: '1', video_id: 'abcdefghijk', ts_num: 10, ts_text: '0:00:10', text: '曲', is_display: 1 }],
+                }],
+                prev_page_url: null,
+                next_page_url: null,
+            },
+        });
+        document.body.innerHTML = '<main><div id="archives"></div></main>';
+
+        const spy = vi.spyOn(document, 'addEventListener');
+        await import('../../../resources/js/manage/archives.js');
+        const init = spy.mock.calls.find(([type]) => type === 'DOMContentLoaded')[1];
+        spy.mockRestore();
+        init();
+        await flush();
+
+        const links = [...document.querySelectorAll('a[href^="https://youtu.be/"]')];
+        expect(links).toHaveLength(2);
+        expect(links[0].querySelector('img')).not.toBeNull();
+        links.forEach(link => {
+            expect(link.getAttribute('target')).toBe('_blank');
+            expect(link.getAttribute('rel')).toContain('noopener');
+        });
+    });
+});
