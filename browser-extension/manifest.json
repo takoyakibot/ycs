@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "歌枠タイムスタンプ検出",
+  "name": "歌枠タイムスタンプ検出（管理者版）",
   "version": "0.1.0",
   "description": "YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ候補を生成します",
   "permissions": [
@@ -20,16 +20,16 @@
     "https://api.anthropic.com/*"
   ],
   "icons": {
-    "16": "icons/icon16.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+    "16": "icons/admin/icon16.png",
+    "48": "icons/admin/icon48.png",
+    "128": "icons/admin/icon128.png"
   },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
-      "16": "icons/icon16.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
+      "16": "icons/admin/icon16.png",
+      "48": "icons/admin/icon48.png",
+      "128": "icons/admin/icon128.png"
     }
   },
   "background": {
