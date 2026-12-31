@@ -24,6 +24,7 @@
     showEmbeddedUI: document.getElementById('show-embedded-ui'),
     infoContainer: document.getElementById('info-container'),
     helpLink: document.getElementById('help-link'),
+    extensionVersion: document.getElementById('extension-version'),
     scannedList: document.getElementById('scanned-list'),
     clearAllBtn: document.getElementById('clear-all-btn'),
     graphBaseHeight: document.getElementById('graph-base-height'),
@@ -68,6 +69,7 @@
     elements.showEmbeddedUI.addEventListener('change', toggleEmbeddedUI);
     elements.graphBaseHeight.addEventListener('change', saveGraphHeightSettings);
     elements.graphHeightStep.addEventListener('change', saveGraphHeightSettings);
+    elements.extensionVersion.textContent = chrome.runtime.getManifest().version;
     elements.helpLink.addEventListener('click', showHelp);
     elements.clearAllBtn.addEventListener('click', clearAllScannedData);
 

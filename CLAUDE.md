@@ -83,7 +83,8 @@ php artisan test tests/Feature/SongControllerTest.php::test_specific_method  # R
 
 一般版に効く変更（`browser-extension/src/content/` の共有モジュール、`index-general.js`、`popup.*`、`page-bridge.js`、`manifest.general.json`、`rollup.config.mjs`、`build.sh`）を含むブランチでは、**ユーザーに言われなくても同じPRで** `prepare-extension-release` スキルの「差分更新」手順を実施する（ビルド・点検スクリプト・CHANGELOG / store-listing.md / プライバシーポリシーの更新・ZIP作り直し）。
 
-- バージョンの引き上げとタグ打ちは申請時だけ。それまでの変更は `CHANGELOG.general.md` の未公開欄に溜める
+- **バージョンは管理者版と一般版で共通**。拡張に入るファイルを変えるPRごとに（管理者版だけの変更でも）`manifest.json` と `manifest.general.json` の `version` を同じ番号に上げ、`browser-extension/CHANGELOG.md` に節を足す。機能追加は 0.2.0 → 0.3.0、修正だけなら 0.2.0 → 0.2.1。管理者版だけの項目は先頭に「【管理者版】」を付ける
+- ストアへの申請とタグ打ちは、ユーザーが決めたときだけ
 - 資料の更新が不要と判断した場合も、PR本文にその旨と点検結果を書く
 - この抜けは CI の必須チェック「Extension (general)」（`browser-extension/scripts/check-general.sh`）が止める。落ちたときは `extension:no-changelog` / `extension:no-docs-change` ラベルで黙らせる前に、スキルの「CI による強制」に従って資料を見直す
 

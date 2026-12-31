@@ -80,8 +80,8 @@ export function updateTimestampList() {
 
   if (!IS_GENERAL_EDITION) {
     addTranscribeButton(listEl);
-    addSearchButtons(listEl);
   }
+  addSearchButtons(listEl);
 
   listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
     row.addEventListener('click', (e) => {

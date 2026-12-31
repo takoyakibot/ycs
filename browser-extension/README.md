@@ -57,8 +57,8 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 - fetch/XHRをインターセプトして字幕レスポンスをキャッシュ
 - Content Scriptからのリクエストに応じてキャッシュデータを提供
 
-### 歌詞でGoogle検索（管理者版のみ）
-「候補」の隣の「検索」ボタンで、その位置の歌詞（中ほどの最大60文字）を使ったGoogle検索を別タブに開く。歌詞は字幕から、字幕がなければ保存済みの文字起こしから取る。候補が出ない・違うときに、人が曲名を調べるためのもの。歌詞がGoogleに送られるのは押したときだけ。
+### 歌詞でGoogle検索
+「候補」の隣の「検索」ボタンで、その位置の歌詞（中ほどの最大60文字）を使ったGoogle検索を別タブに開く。歌詞は字幕から取り、管理者版では字幕がなければ保存済みの文字起こしを使う。候補が出ない・違うときに、人が曲名を調べるためのもの。歌詞がGoogleに送られるのは押したときだけ。
 
 ### 曲頭の文字起こし（管理者版のみ）
 字幕のない動画でも曲名候補を出すための機能。曲頭120秒（字幕照合と同じ範囲）を無音で再生しながら録音し、このPCの whisper.cpp で文字起こしする。サーバーに保存するのは文字だけで、音声は送らない。
@@ -145,11 +145,21 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 
 本拡張は**管理者版**と**一般版**の2つのエディションでビルドされる。
 
+### バージョン
+
+両版のバージョンは共通で、同じ番号なら同じ時点のコードからビルドしたもの。`chrome://extensions` とポップアップで確認できる。
+
+- 拡張に入るファイルを変える PR ごとに、`manifest.json` と `manifest.general.json` の `version` を同じ番号に上げ、`CHANGELOG.md` に節を足す
+- 機能の追加は 0.2.0 → 0.3.0、修正だけなら 0.2.0 → 0.2.1
+- 管理者版だけの変更でも両方を上げ、`CHANGELOG.md` の項目の先頭に「【管理者版】」を付ける（一般版のリリースノートからは除かれる）
+- 食い違いや上げ忘れは CI の「Extension (general)」が止める（`scripts/version.mjs`）
+- ストアへの申請と管理者版の ZIP の公開は、好きなバージョンのときに行えばよい。番号は飛んでもよい
+
 ### 管理者版
 - `manifest.json` を使用
 - background（Service Worker）・offscreen を含む全機能が有効
 - tabCapture による音声キャプチャ、Claude API 毒性チェック、YCS API 連携（トークン認証）等
-- ストアには出さず、ZIP を GitHub Releases に置く。`manifest.json` のバージョンを上げて `develop` にマージし、同じ番号のタグ（`extension-admin-v0.1.0` など）を push すると CI が作る。手元で作るときは `npm run build && scripts/package-admin.sh`
+- ストアには出さず、ZIP を GitHub Releases に置く。公開したいバージョンが `develop` に入ったら、同じ番号のタグ（`extension-admin-v0.2.0` など）を push すると CI が作る。手元で作るときは `npm run build && scripts/package-admin.sh`
 - 使う人への案内は [WHISPER.md](WHISPER.md)
 - 一般版と同時に読み込んでも見分けられるよう、名前に「（管理者版）」を付け、アイコンと動画ページのボタンをオレンジにしている
 
@@ -161,7 +171,7 @@ YouTube動画の音量変化を検出し、楽曲開始のタイムスタンプ�
 
 ### 申請資料の整合チェック（CI）
 
-一般版を変える PR では、ストア掲載情報（`store-listing.md`）・プライバシーポリシー・`CHANGELOG.general.md` も同じ PR で更新する。抜けは CI の必須チェック「Extension (general)」が止める。
+一般版を変える PR では、ストア掲載情報（`store-listing.md`）・プライバシーポリシー・`CHANGELOG.md` も同じ PR で更新する。抜けは CI の必須チェック「Extension (general)」が止める。
 
 ```bash
 scripts/check-general.sh origin/develop   # CI と同じチェックを手元で実行

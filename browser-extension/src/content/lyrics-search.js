@@ -1,9 +1,11 @@
 /**
- * 【管理者版のみ】「候補」の隣の「検索」ボタン: その位置の歌詞でGoogle検索を開く
+ * 「候補」の隣の「検索」ボタン: その位置の歌詞でGoogle検索を開く
  *
- * 歌詞は字幕から、字幕がなければ保存済みの文字起こしから取る。Googleに送られるのは押したときだけ。
+ * 歌詞は字幕から取る。管理者版では、字幕がなければ保存済みの文字起こしを使う。
+ * Googleに送られるのは押したときだけ。
  */
 import state from './state.js';
+import { IS_GENERAL_EDITION } from './edition.js';
 import { getVideoId } from './utils.js';
 import { getSubtitleTextForPosition } from './song-candidates-general.js';
 import { openSongCandidatePopup, closeSongCandidatePopup, getSongCandidateRequestSeq } from './song-candidates-shared.js';
@@ -24,11 +26,17 @@ export async function searchLyrics(marker) {
   const seq = getSongCandidateRequestSeq();
   const sec = Math.floor(marker.time);
   let text = '';
-  let message = 'この位置の歌詞がありません。字幕がない動画では、先に「候補」から文字起こしをしてください';
+  let message = IS_GENERAL_EDITION
+    ? 'この位置の字幕から歌詞を取れませんでした（歌声の字幕が少ない可能性があります）'
+    : 'この位置の歌詞がありません。字幕がない動画では、先に「候補」から文字起こしをしてください';
   try {
-    // 字幕がない・取得できないときは、文字起こしで補う
-    text = await getSubtitleTextForPosition(videoId, sec).catch(() => '');
-    if (!isEnough(text)) text = await fetchSavedLyrics(videoId, sec);
+    if (IS_GENERAL_EDITION) {
+      text = await getSubtitleTextForPosition(videoId, sec);
+    } else {
+      // 字幕がない・取得できないときは、文字起こしで補う
+      text = await getSubtitleTextForPosition(videoId, sec).catch(() => '');
+      if (!isEnough(text)) text = await fetchSavedLyrics(videoId, sec);
+    }
   } catch (error) {
     message = 'エラー: ' + error.message;
   }
@@ -46,13 +54,15 @@ export async function searchLyrics(marker) {
   }
 }
 
-/** 各行の「候補」の隣にボタンを足す（一般版の成果物に残さないため、一覧のHTMLとは別に追加する） */
+/** 各行の「候補」の隣にボタンを足す */
 export function addSearchButtons(listEl) {
   listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'vdg-ts-suggest-btn';
-    btn.title = 'この位置の歌詞（字幕・文字起こし）で曲名をGoogle検索';
+    btn.title = IS_GENERAL_EDITION
+      ? 'この位置の字幕の歌詞で曲名をGoogle検索'
+      : 'この位置の歌詞（字幕・文字起こし）で曲名をGoogle検索';
     btn.tabIndex = -1;
     btn.textContent = '検索';
     btn.addEventListener('click', (e) => {

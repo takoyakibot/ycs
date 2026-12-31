@@ -3045,6 +3045,114 @@
     loadMarkersFromStorage();
   }
 
+  /**
+   * 文字起こしの空耳の定型文の除去（管理者版）と、歌詞（文字起こし・字幕）でのGoogle検索のURL（#1082）
+   */
+
+  // Whisper が前奏や無音で出力する、実際には歌われていない定型文。
+  // 「初音ミク」だけの歌詞を消さないよう、役割の表記とセットのときだけ対象にする
+  const ROLES = '(?:作詞|作曲|編曲)(?:[・、,/\\s]*(?:作詞|作曲|編曲))';
+  const PHANTOM = new RegExp([
+    `${ROLES}*[・、:：\\s]*初音ミク`,
+    `${ROLES}+[:：\\s]+\\S{1,20}(?=\\s|$)`, // 初音ミク以外の名前。役割が2つ以上並ぶときだけ
+    '(?:最後まで)?ご視聴(?:いただき)?[、\\s]*ありがとうございま(?:した|す)[。!！]?',
+  ].join('|'), 'gu');
+
+  const EXCERPT_LENGTH = 60;
+  // 曲頭の雑談を避け、歌に入っている見込みの高い位置から抜き出す
+  const EXCERPT_START = 0.4;
+
+  /** 空耳の定型文を取り除く。count は取り除いた数 */
+  function removePhantoms(text) {
+    let count = 0;
+    const cleaned = text.replace(PHANTOM, () => {
+      count++;
+      return ' ';
+    });
+    return { text: count ? cleaned.replace(/\s+/gu, ' ').trim() : text, count };
+  }
+
+  /** 中ほどの歌詞から曲名を調べるGoogle検索のURL */
+  function lyricsSearchUrl(text) {
+    const lyrics = removePhantoms(text).text
+      .replace(/[[［][^[\]［］]{0,20}[\]］]/gu, ' ') // 字幕の「[音楽]」など
+      .replace(/(\S{1,10}?)(?:\s*\1){2,}/gu, '$1') // 「ま ま ま …」のような連続
+      .replace(/\s+/gu, ' ')
+      .trim();
+    const chars = [...lyrics];
+    let start = Math.max(0, Math.min(Math.floor(chars.length * EXCERPT_START), chars.length - EXCERPT_LENGTH));
+    // 言葉の途中から始めない（近くに区切りがなければそのまま）
+    const space = start ? chars.indexOf(' ', start - 1) : -1;
+    if (space >= 0 && space - start < 20) start = space + 1;
+    const excerpt = chars.slice(start, start + EXCERPT_LENGTH).join('').trim();
+    return `https://www.google.com/search?q=${encodeURIComponent(`${excerpt} 曲名`)}`;
+  }
+
+  /**
+   * 「候補」の隣の「検索」ボタン: その位置の歌詞でGoogle検索を開く
+   *
+   * 歌詞は字幕から取る。管理者版では、字幕がなければ保存済みの文字起こしを使う。
+   * Googleに送られるのは押したときだけ。
+   */
+
+  const MIN_LYRICS_LENGTH = 10;
+  const isEnough = (text) => (text || '').trim().length >= MIN_LYRICS_LENGTH;
+
+  const openSearch = (text) => window.open(lyricsSearchUrl(text), '_blank', 'noopener,noreferrer');
+
+  async function searchLyrics(marker) {
+    const input = state.volumeGraphContainer?.querySelector(`.vdg-ts-text-input[data-marker-id="${marker.id}"]`);
+    const videoId = getVideoId();
+    if (!input || !videoId) return;
+
+    openSongCandidatePopup(input, [{ type: 'message', label: '歌詞を取得しています…' }]);
+    const seq = getSongCandidateRequestSeq();
+    const sec = Math.floor(marker.time);
+    let text = '';
+    let message = 'この位置の字幕から歌詞を取れませんでした（歌声の字幕が少ない可能性があります）'
+      ;
+    try {
+      {
+        text = await getSubtitleTextForPosition(videoId, sec);
+      }
+    } catch (error) {
+      message = 'エラー: ' + error.message;
+    }
+    // 待っている間に閉じられた・別の操作に移ったら開かない
+    if (seq !== getSongCandidateRequestSeq()) return;
+
+    if (!isEnough(text)) {
+      openSongCandidatePopup(input, [{ type: 'message', label: message }]);
+    } else if (navigator.userActivation?.isActive === false) {
+      // 取得に時間がかかると、ブラウザが自動で開くのを止める。もう一度押してもらう
+      openSongCandidatePopup(input, [{ type: 'action', label: '歌詞をGoogleで調べる（クリックで開く）', action: () => openSearch(text) }]);
+    } else {
+      closeSongCandidatePopup();
+      openSearch(text);
+    }
+  }
+
+  /** 各行の「候補」の隣にボタンを足す */
+  function addSearchButtons(listEl) {
+    listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'vdg-ts-suggest-btn';
+      btn.title = 'この位置の字幕の歌詞で曲名をGoogle検索'
+        ;
+      btn.tabIndex = -1;
+      btn.textContent = '検索';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const marker = state.tsMarkers.find(m => m.id === parseInt(row.dataset.markerId));
+        if (!marker) return;
+        state.selectedMarkerId = marker.id;
+        searchLyrics(marker);
+      });
+      row.appendChild(btn);
+    });
+  }
+
   function formatTimestamp(seconds) {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -3110,6 +3218,7 @@
         }
       });
     });
+    addSearchButtons(listEl);
 
     listEl.querySelectorAll('.vdg-ts-row').forEach(row => {
       row.addEventListener('click', (e) => {
